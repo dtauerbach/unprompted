@@ -2,9 +2,10 @@ name: Auto-merge
 
 # Merges a pull request with no person once .github/automerge/automerge.ts says
 # it may: opened by an author app on a branch of this repo (never a fork),
-# CI green on the head commit, and a clean review of that same commit from
-# the reviewer app, which no author can post. It never merges a change to
-# this workflow, CI, the policy, the license or deploy settings.
+# CI's own run for it green on the head commit, and a clean review of that
+# same commit, against a commit main holds, from the reviewer app, which no
+# author can post. It never merges a change to this workflow, CI, the
+# policy, the license, deploy settings or what bots read.
 #
 # Off until the repository variable AUTOMERGE is set to "on" (Settings,
 # Secrets and variables, Actions, Variables), so merging this file changes
@@ -13,7 +14,7 @@ name: Auto-merge
 # Both triggers run this file as it is on main, never as a pull request has
 # it, and the job checks out main alone: no pull request's code runs here,
 # so the write token below never reaches it. A fork's pull request never
-# appears in workflow_run's list, and decide.ts refuses one anyway.
+# appears in workflow_run's list, and automerge.ts refuses one anyway.
 
 on:
   workflow_run:
@@ -25,8 +26,9 @@ on:
 permissions:
   contents: read
 
+# One queue per pull request, so a run for one can't push another's out.
 concurrency:
-  group: automerge
+  group: automerge-${{ github.event.workflow_run.pull_requests[0].number || github.event.issue.number }}
   cancel-in-progress: false
 
 jobs:
@@ -47,6 +49,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: read
       checks: read
       issues: read
     steps:

@@ -3,39 +3,63 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   type CommentFacts,
+  ciRun,
   decide,
   deniedPaths,
   type Facts,
   failingChecks,
   gather,
   POLICY,
+  parseVerdict,
+  type RunFacts,
   verdictFor,
 } from "../../.github/automerge/automerge";
 
 const REPO = "owner/repo";
+const OWNER = "owner";
 const SHA = "a".repeat(40);
 const OLD = "b".repeat(40);
+const MAIN = "c".repeat(40);
+const ELSEWHERE = "d".repeat(40);
 const T = "2026-11-28T12:00:00Z";
 
 const codex = { slug: "chatgpt-codex-connector" };
 const claude = { slug: "claude" };
-const actions = { slug: "github-actions" };
 
 function verdict(
   id: number,
   kind: "clean" | "findings",
-  sha = SHA,
-  extra: Partial<CommentFacts> = {},
+  over: Partial<CommentFacts> & { head?: string; base?: string } = {},
 ): CommentFacts {
+  const { head = SHA, base = MAIN, ...rest } = over;
   return {
     id,
-    body: `Fable review of this pull request.\n\nFable review: ${kind} at ${sha}\n`,
+    body: `Fable review: ${kind} at ${head} on ${base}\n\nNotes from the review.\n`,
+    user: OWNER,
     created_at: T,
     updated_at: T,
     app: claude,
-    ...extra,
+    ...rest,
   };
 }
+
+function run(over: Partial<RunFacts> = {}): RunFacts {
+  return {
+    id: 100,
+    path: ".github/workflows/ci.yml",
+    event: "pull_request",
+    head_sha: SHA,
+    status: "completed",
+    conclusion: "success",
+    pulls: [7],
+    ...over,
+  };
+}
+
+const greenJobs = [
+  { name: "check", status: "completed", conclusion: "success" },
+  { name: "eval", status: "completed", conclusion: "success" },
+];
 
 function facts(
   over: Partial<Omit<Facts, "pull">> & { pull?: Partial<Facts["pull"]> } = {},
@@ -49,34 +73,25 @@ function facts(
       draft: false,
       merged: false,
       mergeable: true,
-      base: { ref: "main", repo: REPO },
+      user: OWNER,
+      base: { ref: "main", sha: MAIN, repo: REPO },
       head: { ref: "dot/some-work", sha: SHA, repo: REPO },
       labels: [],
       app: codex,
       ...pull,
     },
     files: [
-      { filename: "src/lib/jobs.ts" },
-      { filename: "src/test/jobs.test.ts" },
+      { filename: "src/lib/jobs.ts", status: "modified" },
+      { filename: "src/test/jobs.test.ts", status: "added" },
     ],
     filesComplete: true,
-    checks: [
-      {
-        id: 1,
-        name: "check",
-        status: "completed",
-        conclusion: "success",
-        app: actions,
-      },
-      {
-        id: 2,
-        name: "eval",
-        status: "completed",
-        conclusion: "success",
-        app: actions,
-      },
-    ],
+    runs: [run()],
+    runsComplete: true,
+    jobs: { 100: greenJobs },
+    sameHead: [],
     comments: [verdict(10, "clean")],
+    commentsComplete: true,
+    onMain: { [MAIN]: true },
     ...rest,
   };
 }
@@ -86,7 +101,7 @@ function reasons(f: Facts): string[] {
   return d.merge ? [] : d.reasons;
 }
 
-describe("auto-merge policy", () => {
+describe("auto-merge: who and where", () => {
   it("merges an author app's pull request at the head it judged", () => {
     expect(decide(facts())).toEqual({ merge: true, sha: SHA, reasons: [] });
   });
@@ -108,6 +123,12 @@ describe("auto-merge policy", () => {
         facts({ pull: { head: { ref: "dot/x", sha: SHA, repo: null } } }),
       ),
     ).toContain("from a fork");
+  });
+
+  it("never merges one opened by another account, even through an author app", () => {
+    expect(reasons(facts({ pull: { user: "stranger" } }))).toContain(
+      "opened by stranger",
+    );
   });
 
   it("never merges a pull request the reviewer app opened, since its author could clear it", () => {
@@ -141,7 +162,9 @@ describe("auto-merge policy", () => {
     expect(reasons(facts({ pull: { state: "closed" } }))).toContain("not open");
     expect(reasons(facts({ pull: { merged: true } }))).toContain("not open");
     expect(
-      reasons(facts({ pull: { base: { ref: "release", repo: REPO } } })),
+      reasons(
+        facts({ pull: { base: { ref: "release", sha: MAIN, repo: REPO } } }),
+      ),
     ).toContain("base is release");
     expect(reasons(facts({ pull: { labels: ["no-automerge"] } }))).toContain(
       "labelled no-automerge",
@@ -154,34 +177,53 @@ describe("auto-merge policy", () => {
     );
   });
 
+  it("refuses when another pull request has the same head, which could carry its own CI runs", () => {
+    expect(reasons(facts({ sameHead: [9] }))).toContain("head shared with #9");
+  });
+});
+
+describe("auto-merge: what it changes", () => {
   it("never merges a change to CI, this policy, the license, deploy settings or what bots read", () => {
     for (const filename of [
       ".github/workflows/ci.yml",
       ".github/workflows/automerge.yml",
       ".github/automerge/automerge.ts",
+      ".npmrc",
       "LICENSE",
+      "license.md",
+      "COPYING",
+      "CONTRIBUTING.md",
+      "SECURITY.md",
+      "AGENTS.md",
+      "CLAUDE.md",
       "vercel.json",
       "next.config.ts",
+      "postcss.config.mjs",
       "package.json",
       "package-lock.json",
       "vitest.config.ts",
-      "vitest.eval.config.ts",
       "tsconfig.json",
       "biome.json",
-      "scripts/check-migrations.ts",
+      "scripts/check-copy-seeds.ts",
+      "scripts/migrate.ts",
+      "src/lib/migrations.ts",
+      "src/lib/deploy-db.ts",
+      "src/lib/paste-lines.ts",
       "src/test/global-setup.ts",
       "src/test/setup.ts",
+      "src/test/automerge.test.ts",
+      "src/test/deny-by-default.test.ts",
+      "src/test/deny-by-default-pages.test.ts",
       "content/skill.md",
-      "AGENTS.md",
-      "CLAUDE.md",
     ]) {
       expect(
-        reasons(
-          facts({ files: [{ filename: "src/lib/a.ts" }, { filename }] }),
-        ).join(),
+        deniedPaths([{ filename: "src/lib/a.ts" }, { filename }]),
         filename,
-      ).toContain(`changes ${filename}`);
+      ).toEqual([filename]);
     }
+    expect(
+      reasons(facts({ files: [{ filename: ".github/workflows/ci.yml" }] })),
+    ).toContain("changes .github/workflows/ci.yml");
   });
 
   it("counts a rename out of a denied path, and leaves ordinary code alone", () => {
@@ -189,18 +231,40 @@ describe("auto-merge policy", () => {
       deniedPaths([
         {
           filename: "docs/ci.yml",
+          status: "renamed",
           previous_filename: ".github/workflows/ci.yml",
         },
       ]),
     ).toEqual([".github/workflows/ci.yml"]);
     expect(
       deniedPaths([
-        { filename: "src/lib/jobs.ts" },
-        { filename: "db/migrations/117_x.sql" },
-        { filename: "evals/jobs.eval.ts" },
-        { filename: "docs/MODEL.md" },
-        { filename: "src/test/jobs.test.ts" },
+        { filename: "src/lib/jobs.ts", status: "modified" },
+        { filename: "db/migrations/117_x.sql", status: "added" },
+        { filename: "evals/jobs.eval.ts", status: "modified" },
+        { filename: "docs/MODEL.md", status: "modified" },
+        { filename: "src/test/jobs.test.ts", status: "modified" },
       ]),
+    ).toEqual([]);
+  });
+
+  it("never merges one that removes a test or an eval, or renames one away", () => {
+    expect(
+      deniedPaths([{ filename: "src/test/jobs.test.ts", status: "removed" }]),
+    ).toEqual(["src/test/jobs.test.ts"]);
+    expect(
+      deniedPaths([{ filename: "evals/jobs.eval.ts", status: "removed" }]),
+    ).toEqual(["evals/jobs.eval.ts"]);
+    expect(
+      deniedPaths([
+        {
+          filename: "docs/old.ts",
+          status: "renamed",
+          previous_filename: "src/test/jobs.test.ts",
+        },
+      ]),
+    ).toEqual(["src/test/jobs.test.ts"]);
+    expect(
+      deniedPaths([{ filename: "src/lib/old.ts", status: "removed" }]),
     ).toEqual([]);
   });
 
@@ -210,181 +274,261 @@ describe("auto-merge policy", () => {
     );
     expect(reasons(facts({ files: [] }))).toContain("no files");
   });
+});
 
-  it("needs both CI jobs passed on the head, from GitHub Actions", () => {
-    expect(failingChecks([])).toEqual(["check: no run", "eval: no run"]);
+describe("auto-merge: CI", () => {
+  it("needs CI's own run for this pull request on its head, with both jobs passed", () => {
+    expect(failingChecks(facts())).toEqual([]);
+    expect(failingChecks(facts({ runs: [] }))).toEqual([
+      "no CI run for this pull request on its head",
+    ]);
     expect(
-      failingChecks([
-        {
-          id: 1,
-          name: "check",
-          status: "in_progress",
-          conclusion: null,
-          app: actions,
-        },
-        {
-          id: 2,
-          name: "eval",
-          status: "completed",
-          conclusion: "failure",
-          app: actions,
-        },
-      ]),
-    ).toEqual(["check: in_progress", "eval: failure"]);
-    // A run another app reports under the same name doesn't count.
+      failingChecks(
+        facts({ runs: [run({ status: "in_progress", conclusion: null })] }),
+      ),
+    ).toEqual(["CI in_progress"]);
     expect(
-      failingChecks([
-        {
-          id: 1,
-          name: "check",
-          status: "completed",
-          conclusion: "success",
-          app: codex,
-        },
-        {
-          id: 2,
-          name: "eval",
-          status: "completed",
-          conclusion: "success",
-          app: actions,
-        },
-      ]),
-    ).toEqual(["check: no run"]);
+      failingChecks(facts({ runs: [run({ conclusion: "failure" })] })),
+    ).toEqual(["CI failure"]);
+    expect(
+      failingChecks(
+        facts({
+          jobs: {
+            100: [
+              { name: "check", status: "completed", conclusion: "success" },
+            ],
+          },
+        }),
+      ),
+    ).toEqual(["eval: no job"]);
+    expect(
+      failingChecks(
+        facts({
+          jobs: {
+            100: [
+              { name: "check", status: "completed", conclusion: "skipped" },
+              { name: "eval", status: "completed", conclusion: "success" },
+            ],
+          },
+        }),
+      ),
+    ).toEqual(["check: skipped"]);
+    // A cut job list arrives as no jobs, which fails closed.
+    expect(failingChecks(facts({ jobs: { 100: [] } }))).toEqual([
+      "check: no job",
+      "eval: no job",
+    ]);
   });
 
-  it("judges each job by its newest run", () => {
-    const ok = { status: "completed", conclusion: "success", app: actions };
-    const bad = { status: "completed", conclusion: "failure", app: actions };
+  it("doesn't take another workflow's job of the same name, such as the preview eval", () => {
     expect(
-      failingChecks([
-        { id: 1, name: "check", ...bad },
-        { id: 5, name: "check", ...ok },
-        { id: 2, name: "eval", ...ok },
-      ]),
-    ).toEqual([]);
-    expect(
-      failingChecks([
-        { id: 5, name: "check", ...bad },
-        { id: 1, name: "check", ...ok },
-        { id: 2, name: "eval", ...ok },
-      ]),
-    ).toEqual(["check: failure"]);
+      ciRun(
+        facts({ runs: [run({ path: ".github/workflows/eval-preview.yml" })] }),
+      ),
+    ).toBe(null);
   });
 
+  it("doesn't take a run made for another pull request, a push, or another commit", () => {
+    expect(ciRun(facts({ runs: [run({ pulls: [9] })] }))).toBe(null);
+    expect(ciRun(facts({ runs: [run({ pulls: [] })] }))).toBe(null);
+    expect(ciRun(facts({ runs: [run({ event: "push" })] }))).toBe(null);
+    expect(ciRun(facts({ runs: [run({ head_sha: OLD })] }))).toBe(null);
+  });
+
+  it("judges by the newest matching run", () => {
+    const f = facts({
+      runs: [run({ id: 100 }), run({ id: 200, conclusion: "failure" })],
+    });
+    expect(ciRun(f)?.id).toBe(200);
+    expect(failingChecks(f)).toEqual(["CI failure"]);
+  });
+
+  it("reads a workflow path with a ref after it", () => {
+    expect(
+      ciRun(
+        facts({
+          runs: [run({ path: ".github/workflows/ci.yml@refs/pull/7/merge" })],
+        }),
+      )?.id,
+    ).toBe(100);
+  });
+
+  it("fails closed when the run list is cut short", () => {
+    expect(failingChecks(facts({ runsComplete: false }))).toEqual([
+      "CI run list incomplete",
+    ]);
+  });
+});
+
+describe("auto-merge: the review", () => {
   it("needs a review of the head commit itself", () => {
     expect(reasons(facts({ comments: [] }))).toContain(
       "no review of the head commit",
     );
-    expect(reasons(facts({ comments: [verdict(10, "clean", OLD)] }))).toContain(
-      "no review of the head commit",
-    );
+    expect(
+      reasons(facts({ comments: [verdict(10, "clean", { head: OLD })] })),
+    ).toContain("no review of the head commit");
   });
 
-  it("takes the review only from the reviewer app, so an author can't clear itself", () => {
-    expect(
-      reasons(facts({ comments: [verdict(10, "clean", SHA, { app: codex })] })),
-    ).toContain("no review of the head commit");
-    expect(
-      reasons(facts({ comments: [verdict(10, "clean", SHA, { app: null })] })),
-    ).toContain("no review of the head commit");
+  it("takes the review only from the reviewer app on the owner's account", () => {
+    for (const over of [{ app: codex }, { app: null }, { user: "stranger" }]) {
+      expect(
+        reasons(facts({ comments: [verdict(10, "clean", over)] })),
+        JSON.stringify(over),
+      ).toContain("no review of the head commit");
+    }
   });
 
   it("goes by the newest verdict on the head", () => {
     expect(
-      verdictFor([verdict(10, "clean"), verdict(11, "findings")], SHA),
+      verdictFor([verdict(10, "clean"), verdict(11, "findings")], SHA, OWNER)
+        ?.kind,
     ).toBe("findings");
     expect(
-      verdictFor([verdict(10, "findings"), verdict(11, "clean")], SHA),
+      verdictFor([verdict(10, "findings"), verdict(11, "clean")], SHA, OWNER)
+        ?.kind,
     ).toBe("clean");
     expect(
       reasons(
         facts({ comments: [verdict(10, "clean"), verdict(11, "findings")] }),
       ),
     ).toContain("review of the head commit isn't clean");
-    // A verdict on an older commit doesn't count either way.
+    // A verdict on another commit counts neither way.
     expect(
-      verdictFor([verdict(10, "clean"), verdict(11, "findings", OLD)], SHA),
+      verdictFor(
+        [verdict(10, "clean"), verdict(11, "findings", { head: OLD })],
+        SHA,
+        OWNER,
+      )?.kind,
     ).toBe("clean");
   });
 
-  it("treats an edited verdict as findings, since anyone acting as the account can edit it", () => {
-    const edited = verdict(10, "clean", SHA, {
-      updated_at: "2026-11-28T12:05:00Z",
-    });
-    expect(verdictFor([edited], SHA)).toBe("findings");
-    expect(verdictFor([verdict(9, "clean"), edited], SHA)).toBe("findings");
+  it("treats any edit as findings, since anyone acting as the account can edit it", () => {
+    const edited = verdict(10, "clean", { updated_at: "2026-11-28T12:00:01Z" });
+    expect(parseVerdict(edited)?.kind).toBe("findings");
+    expect(verdictFor([verdict(9, "clean"), edited], SHA, OWNER)?.kind).toBe(
+      "findings",
+    );
     expect(
-      verdictFor(
-        [verdict(10, "clean", SHA, { updated_at: "2026-11-28T12:00:03Z" })],
-        SHA,
-      ),
-    ).toBe("clean");
-    expect(
-      verdictFor(
-        [verdict(10, "clean", SHA, { updated_at: "not a time" })],
-        SHA,
-      ),
+      parseVerdict(verdict(10, "clean", { created_at: "", updated_at: "" }))
+        ?.kind,
     ).toBe("findings");
   });
 
-  it("reads the verdict only from a line of its own, with a full commit id", () => {
-    const quoted = {
-      ...verdict(10, "clean"),
-      body: `> Fable review: clean at ${SHA} soon`,
-    };
-    expect(verdictFor([quoted], SHA)).toBe(null);
-    const short = {
-      ...verdict(10, "clean"),
-      body: `Fable review: clean at ${SHA.slice(0, 12)}`,
-    };
-    expect(verdictFor([short], SHA)).toBe(null);
+  it("reads the verdict only from a whole first line, and a second verdict line makes it findings", () => {
+    const base = verdict(10, "clean");
+    const body = (b: string) => parseVerdict({ ...base, body: b });
+    expect(
+      body(`Review notes.\nFable review: clean at ${SHA} on ${MAIN}`),
+    ).toBe(null);
+    expect(body(`Fable review: clean at ${SHA.slice(0, 12)} on ${MAIN}`)).toBe(
+      null,
+    );
+    expect(body(`Fable review: clean at ${SHA}`)).toBe(null);
+    expect(body(`> Fable review: clean at ${SHA} on ${MAIN}`)).toBe(null);
+    expect(body(`Fable review: clean at ${SHA} on ${MAIN} and more`)).toBe(
+      null,
+    );
+    expect(
+      body(
+        `Fable review: clean at ${SHA} on ${MAIN}\n\n> Fable review: findings at ${SHA} on ${MAIN}`,
+      )?.kind,
+    ).toBe("findings");
+    expect(
+      body(`Fable review: clean at ${SHA} on ${MAIN}\r\n\r\nAll good.`),
+    ).toEqual({ kind: "clean", head: SHA, base: MAIN });
+  });
+
+  it("needs the review's base to be a commit main holds, so a retargeted pull request can't ride an old review", () => {
+    // Reviewed into another branch, then the base was changed to main.
+    expect(
+      reasons(
+        facts({
+          comments: [verdict(10, "clean", { base: ELSEWHERE })],
+          onMain: { [ELSEWHERE]: false },
+        }),
+      ),
+    ).toContain("review was against a base main doesn't hold");
+    // A base nobody checked counts as not on main.
+    expect(reasons(facts({ onMain: {} }))).toContain(
+      "review was against a base main doesn't hold",
+    );
+  });
+
+  it("fails closed when the comment list is cut short", () => {
+    expect(reasons(facts({ commentsComplete: false }))).toContain(
+      "comment list incomplete",
+    );
   });
 });
 
-describe("gathering the facts", () => {
-  it("maps GitHub's answers, the app on the issue and every page of files", async () => {
+describe("auto-merge: gathering the facts", () => {
+  function api(extra: Record<string, unknown> = {}): Record<string, unknown> {
     const many = Array.from({ length: 100 }, (_, i) => ({
       filename: `src/lib/f${i}.ts`,
+      status: "modified",
     }));
-    const asked: string[] = [];
-    const answers: Record<string, unknown> = {
+    return {
       [`/repos/${REPO}/pulls/7`]: {
         state: "open",
         draft: false,
         merged: false,
         mergeable: true,
+        user: { login: OWNER },
         labels: [{ name: "x" }],
-        base: { ref: "main", repo: { full_name: REPO } },
+        base: { ref: "main", sha: MAIN, repo: { full_name: REPO } },
         head: { ref: "dot/w", sha: SHA, repo: { full_name: REPO } },
         performed_via_github_app: null,
       },
       [`/repos/${REPO}/pulls/7/files?per_page=100&page=1`]: many,
       [`/repos/${REPO}/pulls/7/files?per_page=100&page=2`]: [
-        { filename: "docs/x.md", previous_filename: ".github/old.yml" },
-      ],
-      [`/repos/${REPO}/commits/${SHA}/check-runs?filter=all&per_page=100&page=1`]:
         {
-          check_runs: [
+          filename: "docs/x.md",
+          status: "renamed",
+          previous_filename: ".github/old.yml",
+        },
+      ],
+      [`/repos/${REPO}/actions/runs?head_sha=${SHA}&event=pull_request&per_page=100&page=1`]:
+        {
+          workflow_runs: [
             {
-              id: 3,
-              name: "check",
+              id: 55,
+              path: ".github/workflows/ci.yml",
+              event: "pull_request",
+              head_sha: SHA,
               status: "completed",
               conclusion: "success",
-              app: actions,
+              pull_requests: [{ number: 7 }],
             },
           ],
+        },
+      [`/repos/${REPO}/actions/runs/55/jobs?filter=latest&per_page=100&page=1`]:
+        {
+          jobs: greenJobs,
         },
       [`/repos/${REPO}/issues/7/comments?per_page=100&page=1`]: [
         {
           id: 4,
-          body: "hi",
+          body: `Fable review: clean at ${SHA} on ${OLD}`,
+          user: { login: OWNER },
           created_at: T,
           updated_at: T,
           performed_via_github_app: claude,
         },
       ],
       [`/repos/${REPO}/issues/7`]: { performed_via_github_app: codex },
+      [`/repos/${REPO}/commits/${SHA}/pulls?per_page=100&page=1`]: [
+        { number: 7, head: { sha: SHA } },
+        // A stacked pull request holds the commit but has another head.
+        { number: 8, head: { sha: "e".repeat(40) } },
+      ],
+      [`/repos/${REPO}/compare/${OLD}...main`]: { status: "ahead" },
+      ...extra,
     };
+  }
+
+  async function gathered(answers: Record<string, unknown>) {
+    const asked: string[] = [];
     const f = await gather(
       async (p) => {
         asked.push(p);
@@ -394,48 +538,113 @@ describe("gathering the facts", () => {
       REPO,
       7,
     );
+    return { f, asked };
+  }
+
+  it("maps GitHub's answers into facts", async () => {
+    const { f } = await gathered(api());
     expect(f.pull).toMatchObject({
       app: codex,
+      user: OWNER,
       labels: ["x"],
+      base: { sha: MAIN, repo: REPO },
       head: { repo: REPO, sha: SHA },
     });
     expect(f.files).toHaveLength(101);
     expect(f.files[100]).toEqual({
       filename: "docs/x.md",
+      status: "renamed",
       previous_filename: ".github/old.yml",
     });
     expect(f.filesComplete).toBe(true);
-    expect(f.checks).toEqual([
-      {
-        id: 3,
-        name: "check",
-        status: "completed",
-        conclusion: "success",
-        app: actions,
-      },
-    ]);
-    expect(f.comments[0]?.app).toEqual(claude);
-    expect(asked).toContain(`/repos/${REPO}/issues/7`);
+    expect(f.runs[0]?.pulls).toEqual([7]);
+    expect(f.jobs[55]).toEqual(greenJobs);
+    expect(f.comments[0]).toMatchObject({ app: claude, user: OWNER });
+    expect(f.sameHead).toEqual([]);
+    expect(f.onMain).toEqual({ [OLD]: true });
+    // The rename out of .github/ is all that holds it back.
+    expect(reasons(f)).toEqual(["changes .github/old.yml"]);
   });
 
-  it("marks the file list incomplete when GitHub has more pages than it lists", async () => {
-    const full = Array.from({ length: 100 }, (_, i) => ({ filename: `f${i}` }));
-    const f = await gather(
-      async (p) => {
-        if (p.includes("/files")) return full;
-        if (p.includes("/check-runs")) return { check_runs: [] };
-        if (p.includes("/comments")) return [];
-        return { head: { sha: SHA }, base: {} };
-      },
-      REPO,
-      7,
+  it("finds another pull request on the same head", async () => {
+    const { f } = await gathered(
+      api({
+        [`/repos/${REPO}/commits/${SHA}/pulls?per_page=100&page=1`]: [
+          { number: 7, head: { sha: SHA } },
+          { number: 9, head: { sha: SHA } },
+        ],
+      }),
     );
+    expect(f.sameHead).toEqual([9]);
+  });
+
+  it("marks a review base main doesn't hold", async () => {
+    for (const status of ["diverged", "behind"]) {
+      const { f } = await gathered(
+        api({ [`/repos/${REPO}/compare/${OLD}...main`]: { status } }),
+      );
+      expect(f.onMain, status).toEqual({ [OLD]: false });
+    }
+  });
+
+  it("checks no base when the pull request isn't into main", async () => {
+    const answers = api();
+    const pr = answers[`/repos/${REPO}/pulls/7`] as Record<string, unknown>;
+    answers[`/repos/${REPO}/pulls/7`] = {
+      ...pr,
+      base: { ref: "dot/base", sha: MAIN, repo: { full_name: REPO } },
+    };
+    const { f, asked } = await gathered(answers);
+    expect(f.onMain).toEqual({});
+    expect(asked.some((p) => p.includes("/compare/"))).toBe(false);
+  });
+
+  it("asks for no jobs when there's no CI run to judge", async () => {
+    const { f, asked } = await gathered(
+      api({
+        [`/repos/${REPO}/actions/runs?head_sha=${SHA}&event=pull_request&per_page=100&page=1`]:
+          { workflow_runs: [] },
+      }),
+    );
+    expect(f.jobs).toEqual({});
+    expect(asked.some((p) => p.includes("/jobs"))).toBe(false);
+  });
+
+  it("marks a list cut short, and counts a cut list of pull requests as shared", async () => {
+    const full = Array.from({ length: 100 }, (_, i) => ({ filename: `f${i}` }));
+    const { f } = await gathered({
+      ...api(),
+      ...Object.fromEntries(
+        Array.from({ length: 30 }, (_, i) => [
+          `/repos/${REPO}/pulls/7/files?per_page=100&page=${i + 1}`,
+          full,
+        ]),
+      ),
+      ...Object.fromEntries(
+        Array.from({ length: 10 }, (_, i) => [
+          `/repos/${REPO}/commits/${SHA}/pulls?per_page=100&page=${i + 1}`,
+          Array.from({ length: 100 }, (_, j) => ({
+            number: 1000 + j,
+            head: { sha: OLD },
+          })),
+        ]),
+      ),
+    });
     expect(f.filesComplete).toBe(false);
-    expect(f.pull.head.repo).toBe(null);
+    expect(f.sameHead).toEqual([0]);
+    expect(reasons(f)).toEqual(
+      expect.arrayContaining(["file list incomplete", "head shared with #0"]),
+    );
+  });
+
+  it("refuses to judge with no head commit", async () => {
+    await expect(
+      gathered({ [`/repos/${REPO}/pulls/7`]: { head: {}, base: {} } }),
+    ).rejects.toThrow("no head commit");
   });
 });
 
-describe("the auto-merge workflow", () => {
+describe("auto-merge: the workflow", () => {
   const wf = readFileSync(
     path.join(process.cwd(), ".github/workflows/automerge.yml"),
     "utf8",
@@ -459,6 +668,7 @@ describe("the auto-merge workflow", () => {
     expect(code).not.toMatch(/npm (ci|install|run)/);
     // The workflow's own default is read-only; only the one job writes.
     expect(code).toMatch(/^permissions:\n {2}contents: read$/m);
+    expect(code).toContain("actions: read");
   });
 
   it("puts nothing from the event into a shell line", () => {
@@ -474,14 +684,18 @@ describe("the auto-merge workflow", () => {
     );
   });
 
-  it("names the CI jobs the policy requires", () => {
-    const ci = readFileSync(
-      path.join(process.cwd(), ".github/workflows/ci.yml"),
-      "utf8",
+  it("queues each pull request on its own", () => {
+    expect(code).toMatch(
+      /group: automerge-\$\{\{ github\.event\.workflow_run\.pull_requests\[0\]\.number \|\| github\.event\.issue\.number \}\}/,
     );
+    expect(code).toContain("cancel-in-progress: false");
+  });
+
+  it("names CI's workflow and the jobs the policy requires", () => {
+    const ci = readFileSync(path.join(process.cwd(), POLICY.ciPath), "utf8");
     expect(ci).toMatch(/^name: CI$/m);
     expect(code).toContain("workflows: [CI]");
-    for (const job of POLICY.checks)
+    for (const job of POLICY.jobs)
       expect(ci).toMatch(new RegExp(`^ {2}${job}:$`, "m"));
   });
 });
