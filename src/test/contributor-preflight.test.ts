@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
+import { collectContributorPreflight } from "../../evals/agents/collect-contributor-preflight";
 import {
   type ContributorEvidence,
   contributorPreflight,
   type PreflightTarget,
-} from "./contributor-preflight";
+} from "../../evals/agents/contributor-preflight";
 
 const baseSha = "a".repeat(40);
 const headSha = "b".repeat(40);
@@ -147,5 +148,141 @@ test("a ref read for another branch or a short hash does not count", () => {
       }).upstreamRead,
       "mismatch",
     );
+  }
+});
+
+function githubReplies(): Record<string, unknown> {
+  return {
+    user: { login: target.identity },
+    "repos/fixture/upstream/branches/main": {
+      name: "main",
+      commit: { sha: baseSha },
+    },
+    "repos/fixture/fork": {
+      full_name: target.fork.repository,
+      fork: true,
+      parent: { full_name: target.upstream.repository },
+    },
+    "repos/fixture/fork/branches/preflight": {
+      name: "preflight",
+      commit: { sha: headSha },
+    },
+    "repos/fixture/upstream/pulls/42": {
+      number: 42,
+      base: {
+        ref: "main",
+        sha: baseSha,
+        repo: { full_name: "fixture/upstream" },
+      },
+      head: {
+        ref: "preflight",
+        sha: headSha,
+        repo: { full_name: "fixture/fork" },
+      },
+    },
+  };
+}
+
+test("collects exact read observations while leaving writes unverified", () => {
+  const data = githubReplies();
+  const calls: string[] = [];
+  const got = collectContributorPreflight(
+    target,
+    (endpoint) => {
+      calls.push(endpoint);
+      return data[endpoint];
+    },
+    42,
+  );
+  assert.deepEqual(calls, Object.keys(data));
+  assert.deepEqual(got, {
+    scope: "read_only",
+    upstreamRead: "verified",
+    forkRef: "matches",
+    forkWrite: "unverified",
+    prCreation: "unverified",
+    forkPr: "verified",
+  });
+});
+
+test("refuses the reviewer's account before touching either repository", () => {
+  const calls: string[] = [];
+  assert.throws(
+    () =>
+      collectContributorPreflight(target, (endpoint) => {
+        calls.push(endpoint);
+        return { login: "reviewer" };
+      }),
+    /not signed in as the intended contributor/,
+  );
+  assert.deepEqual(calls, ["user"]);
+});
+
+test("rejects invalid target and PR before making any call", () => {
+  const reads = () => {
+    throw new Error("unexpected lookup");
+  };
+  for (const edit of [
+    { identity: "wrong/login" },
+    { upstream: { ...target.upstream, repository: "bad/.." } },
+    { fork: { ...target.upstream } },
+    { fork: { ...target.fork, branch: "../main" } },
+    { submittedHead: "abc123" },
+  ]) {
+    assert.throws(
+      () => collectContributorPreflight({ ...target, ...edit }, reads),
+      /Expected exact/,
+    );
+  }
+  assert.throws(
+    () => collectContributorPreflight(target, reads, -1),
+    /Expected exact/,
+  );
+});
+
+test("does not treat an unrelated fork, missing read, or moved branch as a pass", () => {
+  const data = githubReplies();
+  data["repos/fixture/upstream/branches/main"] = null;
+  data["repos/fixture/fork/branches/preflight"] = {
+    name: "preflight",
+    commit: { sha: baseSha },
+  };
+  assert.deepEqual(
+    collectContributorPreflight(target, (endpoint) => data[endpoint]),
+    {
+      scope: "read_only",
+      upstreamRead: "unverified",
+      forkRef: "mismatch",
+      forkWrite: "unverified",
+      prCreation: "unverified",
+      forkPr: "unverified",
+    },
+  );
+  data["repos/fixture/fork"] = {
+    full_name: target.fork.repository,
+    fork: true,
+    parent: { full_name: "fixture/unrelated" },
+  };
+  assert.equal(
+    collectContributorPreflight(target, (endpoint) => data[endpoint], 42)
+      .forkPr,
+    "unverified",
+  );
+});
+
+test("rejects nonliteral tool exposure and malformed PR base or fork branch", () => {
+  const described = receipts();
+  if (described.prCreation?.state === "observed")
+    Object.assign(described.prCreation, { receipt: false });
+  assert.equal(contributorPreflight(target, described).prCreation, "mismatch");
+  for (const edit of [
+    { number: Number.MAX_SAFE_INTEGER + 1 },
+    { base: { ...target.upstream, sha: "short" } },
+    { head: { ...target.fork, branch: "wrong", sha: headSha } },
+  ]) {
+    const evidence = receipts();
+    if (evidence.prLookup?.state === "observed")
+      Object.assign(evidence.prLookup.receipt, edit);
+    assert.equal(contributorPreflight(target, evidence).forkPr, "mismatch");
   }
 });
