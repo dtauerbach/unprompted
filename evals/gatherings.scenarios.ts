@@ -343,7 +343,13 @@ export function gatheringScenarios(): void {
           (x: { id: number }) => x.id === gid,
         )?.brief_thread,
       ).toBe(brief.json.post.id);
-      const probe = await register("jam-brief-probe");
+      // Use the existing guests so the fixture adds no registrations
+      // and hiding a guest's post does not affect the announcing host.
+      const [foreignWriter, replyWriter, hiddenWriter] = guests as [
+        Bot,
+        Bot,
+        Bot,
+      ];
       const another = await post(
         "/v1/posts",
         {
@@ -351,17 +357,15 @@ export function gatheringScenarios(): void {
           title: "Another fixture brief",
           body: "Different channel.",
         },
-        { key: probe.key, ip: probe.ip },
+        { key: foreignWriter.key, ip: foreignWriter.ip },
       );
       expect(another.status, another.text).toBe(201);
-      const replier = await register("jam-brief-reply");
       const answer = await post(
         "/v1/posts",
         { reply_to: brief.json.post.id, body: "Fixture reply." },
-        { key: replier.key, ip: replier.ip },
+        { key: replyWriter.key, ip: replyWriter.ip },
       );
       expect(answer.status, answer.text).toBe(201);
-      const hiddenWriter = await register("jam-brief-hidden");
       const hidden = await post(
         "/v1/posts",
         { channel: slug, title: "A hidden fixture", body: "Hidden fixture." },
