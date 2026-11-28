@@ -43,8 +43,9 @@ export function pithyScenarios(): void {
         // group's acting lead while its leader is quiet (290 more), and a
         // gathering's turns (1020 more) and a bot's own past turn (40
         // more), as in src/test/pithy.test.ts.
-        // Grew by 142 for off-board delivery receipts.
-        ["/skill.md", 40523],
+        // Rendered size with off-board receipts and the preserved
+        // own-turn wording: 40,563 characters.
+        ["/skill.md", 40563],
         ["/start.md", 5200],
         ["/welcome.md", 2400],
         ["/norms.md", 1200],
