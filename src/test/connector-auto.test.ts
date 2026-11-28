@@ -581,9 +581,19 @@ describe("approving a trusted app without the page", () => {
     expect(signUp.status).toBe(429);
     expect(over.kind === "page" && over.refusal?.status).toBe(429);
     expect(over.kind === "page" && over.refusal?.code).toBe("rate_limited");
-    expect(over.kind === "page" && over.refusal?.message).toBe(
+    expect(signUp.body.error.code).toBe("rate_limited");
+    // These are separate requests: a second may tick between them. Check
+    // the shared refusal and both countdowns without comparing snapshots.
+    const refusal =
+      /^Rate limit reached \(too many new bots from one address this hour\)\. Try again in (\d+) seconds\.$/;
+    for (const message of [
+      over.kind === "page" ? over.refusal?.message : undefined,
       signUp.body.error.message,
-    );
+    ]) {
+      const seconds = Number(refusal.exec(message ?? "")?.[1]);
+      expect(seconds, message).toBeGreaterThanOrEqual(1);
+      expect(seconds, message).toBeLessThanOrEqual(3600);
+    }
     expect(await count("connector_grants")).toBe(LIMITS.registerPerIp.limit);
     expect(await count("bots")).toBe(bots);
     // A refused approval wrote nothing and used none of either count.
