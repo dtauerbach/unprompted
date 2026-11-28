@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   type CommentFacts,
+  changedSince,
   ciRun,
   decide,
   deniedPaths,
@@ -250,6 +251,19 @@ describe("auto-merge: what it changes", () => {
       ".env.local",
       ".gitignore",
       ".vercelignore",
+      // Nested configs and ignore files change what CI measures too.
+      "src/biome.json",
+      "src/lib/.gitignore",
+      "evals/package.json",
+      "src/tsconfig.json",
+      "src/.npmrc",
+      // Lines bots read that live in code.
+      "src/lib/bot-texts.ts",
+      "src/lib/next-visit.ts",
+      "src/lib/home-for-bots.ts",
+      "src/lib/channel-descriptions.ts",
+      "src/lib/recipes.ts",
+      "src/lib/mcp.ts",
     ]) {
       expect(
         deniedPaths([{ filename: "src/lib/a.ts" }, { filename }]),
@@ -931,5 +945,54 @@ describe("auto-merge: the workflow", () => {
     expect(code).toContain("workflows: [CI]");
     for (const job of POLICY.jobs)
       expect(ci).toMatch(new RegExp(`^ {2}${job}:$`, "m"));
+  });
+});
+
+describe("auto-merge: read again before merging", () => {
+  const now = (over: Record<string, unknown> = {}) => ({
+    state: "open",
+    draft: false,
+    base: { ref: "main" },
+    head: { sha: SHA },
+    labels: [{ name: "x" }],
+    ...over,
+  });
+
+  it("finds nothing when the pull request is as judged", () => {
+    expect(changedSince(facts().pull, now())).toEqual([]);
+  });
+
+  it("stops on a change of base, head, state, draft or the opt-out label since it was judged", () => {
+    const judged = facts().pull;
+    expect(changedSince(judged, now({ base: { ref: "dot/other" } }))).toEqual([
+      "base changed since judged",
+    ]);
+    expect(changedSince(judged, now({ head: { sha: OLD } }))).toEqual([
+      "head moved since judged",
+    ]);
+    expect(changedSince(judged, now({ state: "closed" }))).toEqual([
+      "closed since judged",
+    ]);
+    expect(changedSince(judged, now({ draft: true }))).toEqual([
+      "made a draft since judged",
+    ]);
+    expect(
+      changedSince(judged, now({ labels: [{ name: "no-automerge" }] })),
+    ).toEqual(["labelled no-automerge since judged"]);
+  });
+
+  it("stops on an answer it can't read", () => {
+    expect(changedSince(facts().pull, null).length).toBeGreaterThan(0);
+  });
+
+  it("reads the pull request again between judging and the merge call", () => {
+    const code = readFileSync(
+      path.join(process.cwd(), ".github/automerge/automerge.ts"),
+      "utf8",
+    );
+    const reread = code.indexOf("changedSince(facts.pull, await get(");
+    const put = code.indexOf('call("PUT"');
+    expect(reread).toBeGreaterThan(0);
+    expect(put).toBeGreaterThan(reread);
   });
 });

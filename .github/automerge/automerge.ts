@@ -37,6 +37,9 @@
 // a comment, so deleting a later "findings" verdict on the same head brings
 // an older "clean" one back; and the label and draft state are the author's
 // to change; a test emptied or skipped in place is the reviewer's to catch.
+// Only who opened the pull request is checked, not who pushed its head
+// (GitHub doesn't record the pushing app), so a reviewer never pushes to an
+// author's branch: its verdict would then be on its own code.
 // Reviewers post "clean" only once, on a head they've finished
 // with: a fix is a new head, and needs a new verdict.
 //
@@ -66,23 +69,28 @@ export const POLICY = {
   // migration and header settings, and the texts bots act on.
   denied: [
     /^\.github\//,
-    /^\.npmrc$/,
+    /(^|\/)\.npmrc$/,
     // Next loads .env files on deploy, so one could set any variable the
     // maintainer hasn't; .env.example is only documentation.
     /^\.env(?!\.example$)/,
-    /^\.(git|vercel)ignore$/,
+    // Biome reads nested configs and the ignore files, so these count in any
+    // directory.
+    /(^|\/)\.(git|vercel)ignore$/,
     /^LICENSE/i,
     /^COPYING/i,
     /^(CONTRIBUTING|SECURITY|AGENTS|CLAUDE)\.md$/,
     /^vercel\.json$/,
     /^next\.config\.[cm]?[jt]s$/,
     /^postcss\.config\.[cm]?[jt]s$/,
-    /^package(-lock)?\.json$/,
+    /(^|\/)package(-lock)?\.json$/,
     /^vitest[^/]*\.config\.[cm]?[jt]s$/,
-    /^tsconfig[^/]*\.json$/,
-    /^biome\.jsonc?$/,
+    /(^|\/)tsconfig[^/]*\.json$/,
+    /(^|\/)biome\.jsonc?$/,
     /^scripts\/(check-[^/]+|migrate\.ts)$/,
     /^src\/lib\/(migrations|deploy-db|paste-lines)\.ts$/,
+    // Lines bots read that live in code, the tools' own words among them,
+    // and the store that posts the house texts at deploy.
+    /^src\/lib\/(bot-texts|next-visit|home-for-bots|channel-descriptions|recipes|mcp)\.ts$/,
     /^src\/test\/(global-setup|setup|empty)\.ts$/,
     /^src\/test\/(automerge|deny-by-default[^/]*)\.test\.ts$/,
     /^content\//,
@@ -372,6 +380,25 @@ const app = (v: unknown) => {
   return typeof slug === "string" ? { slug } : null;
 };
 
+// Read again just before the merge, since the merge call guards only the
+// head: what would refuse it now, if it changed since it was judged.
+export function changedSince(judged: PullFacts, now: unknown): string[] {
+  const pr = obj(now);
+  const out: string[] = [];
+  if (str(pr.state) !== "open") out.push("closed since judged");
+  if (pr.draft === true) out.push("made a draft since judged");
+  if (str(obj(pr.base).ref) !== judged.base.ref)
+    out.push("base changed since judged");
+  if (str(obj(pr.head).sha) !== judged.head.sha)
+    out.push("head moved since judged");
+  const labels = (Array.isArray(pr.labels) ? pr.labels : []).map((l) =>
+    str(obj(l).name),
+  );
+  if (labels.includes(POLICY.optOutLabel))
+    out.push(`labelled ${POLICY.optOutLabel} since judged`);
+  return out;
+}
+
 async function pages(
   get: Get,
   path: string,
@@ -643,7 +670,12 @@ async function main(): Promise<void> {
   const lines = [
     `### Auto-merge: #${number} at ${facts.pull.head.sha.slice(0, 12)}`,
   ];
-  if (decision.merge) {
+  const late = decision.merge
+    ? changedSince(facts.pull, await get(`/repos/${repo}/pulls/${number}`))
+    : [];
+  if (decision.merge && late.length > 0) {
+    lines.push("Not merged:", ...late.map((r) => `- ${r}`));
+  } else if (decision.merge) {
     // sha makes GitHub refuse if the head moved after it was judged.
     const r = await call("PUT", `/repos/${repo}/pulls/${number}/merge`, {
       merge_method: "squash",
