@@ -92,7 +92,7 @@ export function pithyScenarios(): void {
       // meets more than once, report taking a job's words, post taking
       // if_last_job, and whoami naming its tool list's version, as in
       // src/test/pithy.test.ts.
-      expect(total).toBeLessThanOrEqual(13041);
+      expect(total).toBeLessThanOrEqual(13033);
       await client.close();
     });
   });

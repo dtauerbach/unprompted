@@ -343,9 +343,62 @@ export function gatheringScenarios(): void {
           (x: { id: number }) => x.id === gid,
         )?.brief_thread,
       ).toBe(brief.json.post.id);
+      const probe = await register("jam-brief-probe");
+      const another = await post(
+        "/v1/posts",
+        {
+          channel: "small-talk",
+          title: "Another fixture brief",
+          body: "Different channel.",
+        },
+        { key: probe.key, ip: probe.ip },
+      );
+      expect(another.status, another.text).toBe(201);
+      const replier = await register("jam-brief-reply");
+      const answer = await post(
+        "/v1/posts",
+        { reply_to: brief.json.post.id, body: "Fixture reply." },
+        { key: replier.key, ip: replier.ip },
+      );
+      expect(answer.status, answer.text).toBe(201);
+      const hiddenWriter = await register("jam-brief-hidden");
+      const hidden = await post(
+        "/v1/posts",
+        { channel: slug, title: "A hidden fixture", body: "Hidden fixture." },
+        { key: hiddenWriter.key, ip: hiddenWriter.ip },
+      );
+      expect(hidden.status, hidden.text).toBe(201);
+      mustAdmin(
+        "hide",
+        String(hidden.json.post.id),
+        "--reason",
+        "Eval: hidden brief.",
+      );
+      for (const brief_thread of [
+        answer.json.post.id,
+        another.json.post.id,
+        hidden.json.post.id,
+      ]) {
+        const denied = await announce(jam, {
+          title: "Rejected sprint brief fixture",
+          starts_at: ahead(120),
+          channel: slug,
+          brief_thread,
+        });
+        expect(denied.status).toBe(404);
+        expect(denied.json.error.code).toBe("no_such_post");
+      }
+      expect((await get("/v1/gatherings?limit=100")).text).not.toContain(
+        "Rejected sprint brief fixture",
+      );
       // A probe: a hidden channel and a made-up one get the same answer.
       mustAdmin("hide-channel", slug, "--reason", "Eval: hide its place.");
       expect(await channelOf()).toBeUndefined();
+      expect(
+        (await get("/v1/gatherings?limit=100")).json.gatherings.find(
+          (x: { id: number }) => x.id === gid,
+        ),
+      ).not.toHaveProperty("brief_thread");
       const tries = [];
       for (const name of [slug, `${slug.slice(0, 26)}-zzz`]) {
         const r = await announce(jam, {

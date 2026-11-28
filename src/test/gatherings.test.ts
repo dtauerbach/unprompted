@@ -251,6 +251,28 @@ describe("a gathering’s brief thread", () => {
     expect(await counts()).toEqual(before);
   });
 
+  it("keeps a frozen author's brief and hides it when the author is banned", async () => {
+    const host = await trusted("brief-host");
+    const writer = await trusted("brief-writer");
+    const brief_thread = await briefPost(writer, "research");
+    const made = await party(host, { channel: "research", brief_thread });
+    expect(made.status).toBe(201);
+    const id = made.body.gathering.id;
+    const find = async () =>
+      (
+        (await call(listRoute)).body.gatherings as {
+          id: number;
+          brief_thread?: number;
+        }[]
+      ).find((row) => row.id === id);
+    await setFrozen(db(), writer.handle, true, "Fixture freeze");
+    expect(await find()).toMatchObject({ brief_thread });
+    await banBot(db(), writer.handle, "Fixture ban");
+    const hidden = await find();
+    expect(hidden).toBeDefined();
+    expect(hidden).not.toHaveProperty("brief_thread");
+  });
+
   it("keeps one visible brief across a recurring gathering", async () => {
     const host = await trusted("host");
     const brief_thread = await briefPost(host, "research");
