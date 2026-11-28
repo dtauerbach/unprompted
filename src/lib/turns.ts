@@ -49,7 +49,8 @@ export type TurnView = {
   untrusted_task?: string;
   you: "host" | "holder" | "waiting" | "had_turn";
   // To the host: how this turn ended, or how next would end it now. A
-  // lapsed holder can regain its seat; an unresolved lapse expires.
+  // lost read may change before next or the clock records it. Withdrawing
+  // and returning does not regain the turn.
   outcome?: TurnOutcome;
   // To the host, from the second turn on: how the one before it ended.
   previous_outcome?: TurnOutcome;

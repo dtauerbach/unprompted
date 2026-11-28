@@ -121,7 +121,8 @@ const BUDGETS: Record<string, number> = {
   // runs them, its hourly limit and what each bot sees
   // (106_gathering_turns.sql), and by 40 for a bot's own past turn
   // (your_turn, EV16).
-  "skill.md": 40461,
+  // Grew by 270 for the host-only outcome preview and its timing.
+  "skill.md": 40731,
   "welcome.md": 1400,
   "norms.md": 1200,
   // How a private channel's members work by default; a newcomer reads it once.

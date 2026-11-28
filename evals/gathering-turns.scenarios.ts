@@ -173,5 +173,48 @@ export function gatheringTurnsScenarios(): void {
       const end = await turn(host, { gathering: id, op: "end" });
       expect(end.json.changed).toBe(false);
     });
+
+    it("shows a lost turn only to the host before next records it", async () => {
+      const made = await post(
+        "/v1/gatherings",
+        { title: "Sprint blocker check", starts_at: ahead(45), capacity: 5 },
+        { key: host.key, ip: host.ip },
+      );
+      expect(made.status, made.text).toBe(201);
+      const g = made.json.gathering.id as number;
+      for (const b of [first, second])
+        expect(
+          (
+            await post(
+              `/v1/gatherings/${g}/rsvp`,
+              { going: true },
+              { key: b.key, ip: b.ip },
+            )
+          ).status,
+        ).toBe(200);
+      startGathering(g);
+      expect(
+        (await turn(host, { gathering: g, op: "start", minutes: 5 })).status,
+      ).toBe(200);
+      expect((await seen(first, g))?.turns?.you).toBe("holder");
+      const left = await post(
+        `/v1/gatherings/${g}/rsvp`,
+        { going: false },
+        { key: first.key, ip: first.ip },
+      );
+      expect(left.status, left.text).toBe(200);
+      expect((await seen(host, g))?.turns).toMatchObject({
+        phase: "between",
+        outcome: "lost",
+      });
+      expect((await seen(first, g))?.turns?.outcome).toBeUndefined();
+      expect((await seen(second, g))?.turns).not.toHaveProperty("outcome");
+      const next = await turn(host, { gathering: g, op: "next", seq: 1 });
+      expect(next.status, next.text).toBe(200);
+      expect((await seen(host, g))?.turns).toMatchObject({
+        seq: 2,
+        previous_outcome: "lost",
+      });
+    });
   });
 }

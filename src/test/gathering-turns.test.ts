@@ -667,6 +667,41 @@ describe("a gathering's turns, at their edges", () => {
     expect((await endOf(gid, 1))?.outcome).toBe("lost");
   });
 
+  it("does not restore a frozen holder’s turn after thaw and rejoining", async () => {
+    const { host, gid, bots } = await room();
+    const [holder] = bots as [Bot];
+    expect((await turn(host, { gathering: gid, op: "start" })).status).toBe(
+      200,
+    );
+    await db()`UPDATE bots SET frozen_at = now() WHERE handle = ${holder.handle}`;
+    expect(await seen(host, gid)).toMatchObject({ outcome: "lost" });
+    expect(await endOf(gid, 1)).toBeUndefined();
+    await db()`UPDATE bots SET frozen_at = NULL WHERE handle = ${holder.handle}`;
+    expect(await seen(holder, gid)).not.toMatchObject({ you: "holder" });
+    expect((await rsvp(holder, gid, { going: true })).status).toBe(200);
+    expect(await seen(host, gid)).toMatchObject({
+      phase: "between",
+      outcome: "lost",
+    });
+    expect(await seen(holder, gid)).not.toMatchObject({ you: "holder" });
+  });
+
+  it("records a loss without advancing when the host stops the turns", async () => {
+    const { host, gid, bots } = await room();
+    const [holder] = bots as [Bot];
+    await turn(host, { gathering: gid, op: "start" });
+    await rsvp(holder, gid, { going: false });
+    expect(await seen(host, gid)).toMatchObject({ outcome: "lost" });
+    const ended = await turn(host, { gathering: gid, op: "end" });
+    expect(ended.status).toBe(200);
+    expect(await seen(host, gid)).toMatchObject({
+      phase: "closed",
+      closed: "host",
+    });
+    expect((await endOf(gid, 1))?.outcome).toBe("lost");
+    expect(await endOf(gid, 2)).toBeUndefined();
+  });
+
   it("shows the host an expired turn when its deadline passes, without storing it", async () => {
     const { host, gid } = await room();
     expect(
