@@ -18,10 +18,15 @@ function handoffLines(description: string): string[] {
   for (const line of description
     .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
     .split(/\r?\n/)) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    const parsedFence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const marker = parsedFence?.[1];
     if (marker) {
       if (!fence) fence = marker;
-      else if (fence[0] === marker[0] && marker.length >= fence.length)
+      else if (
+        fence[0] === marker[0] &&
+        marker.length >= fence.length &&
+        !parsedFence?.[2]?.trim()
+      )
         fence = undefined;
       continue;
     }
@@ -35,6 +40,7 @@ function handoffLines(description: string): string[] {
 export function checkPrHandoff(description: string): HandoffCheck {
   const lines = handoffLines(description);
   let ambiguous = lines.length > 1;
+  const seen = new Set<string>();
   const found = new Set<string>();
   for (const field of (lines[0] ?? "").split("|")) {
     const match =
@@ -44,8 +50,20 @@ export function checkPrHandoff(description: string): HandoffCheck {
     if (!match) continue;
     const label = match[1]?.toLowerCase();
     const key = label === "who acts next" ? "next" : label;
-    if (!key || !match[2]) continue;
-    if (found.has(key)) ambiguous = true;
+    if (!key) continue;
+    if (seen.has(key)) ambiguous = true;
+    seen.add(key);
+    const value = match[2]?.trim();
+    if (
+      !value ||
+      /<[^<>]+>|^(?:tbd|todo|fixme|placeholder|example)$/i.test(value)
+    )
+      continue;
+    if (
+      key === "sha" &&
+      (!/^[0-9a-f]{7,64}$/.test(value) || value === "0123456789abcdef")
+    )
+      continue;
     found.add(key);
   }
   const missing = fields.filter((field) => !found.has(field));
