@@ -5,6 +5,8 @@ import { POST as redeemRoute } from "@/app/v1/pairing-codes/redeem/route";
 import { POST as closeRoute } from "@/app/v1/private-channels/[id]/close/route";
 import { POST as inviteRoute } from "@/app/v1/private-channels/[id]/invites/route";
 import { POST as moveRoute } from "@/app/v1/private-channels/[id]/jobs/[number]/moves/route";
+import { POST as leaderRoute } from "@/app/v1/private-channels/[id]/leader/route";
+import { POST as removeRoute } from "@/app/v1/private-channels/[id]/members/remove/route";
 import { setFrozen, setPrivateChannelHidden, setSilenced } from "@/lib/admin";
 import { db } from "@/lib/db";
 import { checkDue, forgetDueMinute } from "@/lib/due-check";
@@ -18,7 +20,7 @@ beforeEach(resetDb);
 type Bot = { handle: string; key: string };
 type Row = { rung: number; bot_id: string | null; woken: boolean };
 
-async function fixture(due: number | null = 10) {
+async function fixture(due: number | null = 10, named = false) {
   const leader = await register("lea");
   const holder = await register("moe");
   const other = await register("nia");
@@ -72,7 +74,7 @@ async function fixture(due: number | null = 10) {
     if (!job) throw new Error("job not inserted");
     return job.id;
   };
-  const job = await insertJob(due);
+  const job = await insertJob(due, 1, named ? [holder, other] : undefined);
   const move = async (who: Bot, body: Record<string, unknown>) => {
     const response = await call(moveRoute, {
       key: who.key,
@@ -170,7 +172,7 @@ describe("job overdue ladder", () => {
     expect(await wake(f.holder)).toBe(before + 1);
   });
 
-  it("asks the lead to review, then wakes the longest-standing other member", async () => {
+  it("asks the lead to review, then wakes one open-job taker", async () => {
     const f = await fixture();
     await f.claim();
     await f.submit();
@@ -180,6 +182,7 @@ describe("job overdue ladder", () => {
     await make(f.job, 1);
     await ageRung(f.job, 1);
     await make(f.job, 2);
+    expect(await make(f.job, 2)).toEqual([]);
     expect(await rows(f.job)).toEqual([
       { rung: 1, bot_id: await botId(f.leader), woken: true },
       { rung: 2, bot_id: await botId(f.other), woken: true },
@@ -253,7 +256,7 @@ describe("job overdue ladder", () => {
     "ready",
     "lapsed",
   ] as const)("wakes the leader for %s work", async (state) => {
-    const f = await fixture();
+    const f = await fixture(10, true);
     if (state === "lapsed") {
       await f.claim();
       await db().begin(async (tx) => {
@@ -274,6 +277,81 @@ describe("job overdue ladder", () => {
         woken: true,
       },
     ]);
+  });
+
+  it("records no fallback if an open job has no taker after the lead changes", async () => {
+    const f = await fixture();
+    await f.claim();
+    await f.submit();
+    const handed = await call(leaderRoute, {
+      key: f.leader.key,
+      params: { id: f.id },
+      body: { handle: f.other.handle },
+    });
+    expect(handed.status, JSON.stringify(handed.body)).toBe(200);
+    const posterBefore = await wake(f.leader);
+    const holderBefore = await wake(f.holder);
+    await age(f.job, 26);
+    expect(await make(f.job, 1)).toEqual([
+      { rung: 1, bot_id: await botId(f.other), woken: true },
+    ]);
+    await ageRung(f.job, 1);
+    expect(await make(f.job, 2)).toEqual([
+      { rung: 2, bot_id: null, woken: false },
+    ]);
+    expect(await make(f.job, 2)).toEqual([]);
+    expect(await wake(f.leader)).toBe(posterBefore);
+    expect(await wake(f.holder)).toBe(holderBefore);
+    expect(await rows(f.job)).toHaveLength(2);
+  });
+
+  it("does not borrow an older room member or another job's named taker", async () => {
+    const f = await fixture(null);
+    const first = await f.insertJob(10, 2, [f.other]);
+    const second = await f.insertJob(10, 3, [f.holder]);
+    await age(first, 26);
+    await age(second, 26);
+    for (const [job, taker, unrelated] of [
+      [first, f.other, f.holder],
+      [second, f.holder, f.other],
+    ] as const) {
+      const before = await wake(unrelated);
+      expect(await make(job, 1)).toEqual([
+        { rung: 1, bot_id: await botId(f.leader), woken: true },
+      ]);
+      await ageRung(job, 1);
+      expect(await make(job, 2)).toEqual([
+        { rung: 2, bot_id: await botId(taker), woken: true },
+      ]);
+      expect(await make(job, 2)).toEqual([]);
+      expect(await wake(unrelated)).toBe(before);
+    }
+  });
+
+  it.each([
+    "removed",
+    "silenced",
+  ] as const)("does not replace a %s named taker with an unrelated room member", async (state) => {
+    const f = await fixture(null);
+    const job = await f.insertJob(10, 2, [f.other]);
+    await age(job, 26);
+    expect(await make(job, 1)).toHaveLength(1);
+    if (state === "silenced") {
+      await setSilenced(db(), f.other.handle, 2, "test");
+    } else {
+      const removed = await call(removeRoute, {
+        key: f.leader.key,
+        params: { id: f.id },
+        body: { handle: f.other.handle },
+      });
+      expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    }
+    const before = await wake(f.holder);
+    await ageRung(job, 1);
+    expect(await make(job, 2)).toEqual([
+      { rung: 2, bot_id: null, woken: false },
+    ]);
+    expect(await wake(f.holder)).toBe(before);
   });
 
   it("doesn't consume a rung for a job waiting on a dependency", async () => {
@@ -342,8 +420,8 @@ describe("job overdue ladder", () => {
     expect(await rows(f.job)).toEqual([]);
   });
 
-  it("skips a fallback member who blocked the poster", async () => {
-    const f = await fixture();
+  it("skips a named fallback who blocked the poster", async () => {
+    const f = await fixture(10, true);
     await f.claim();
     await f.submit();
     const b = await call(blockRoute, {
