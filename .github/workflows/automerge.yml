@@ -50,7 +50,6 @@ jobs:
       contents: write
       pull-requests: write
       actions: read
-      checks: read
       issues: read
     steps:
       - uses: actions/checkout@v4
