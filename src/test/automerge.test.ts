@@ -254,6 +254,7 @@ describe("auto-merge: what it changes", () => {
       // Nested configs and ignore files change what CI measures too.
       "src/biome.json",
       "src/lib/.gitignore",
+      "src/lib/.ignore",
       "evals/package.json",
       "src/tsconfig.json",
       "src/.npmrc",
@@ -264,6 +265,13 @@ describe("auto-merge: what it changes", () => {
       "src/lib/channel-descriptions.ts",
       "src/lib/recipes.ts",
       "src/lib/mcp.ts",
+      "src/lib/private-channels.ts",
+      "src/lib/reads.ts",
+      "src/lib/link-codes.ts",
+      "src/lib/connect-codes.ts",
+      "src/lib/openapi.ts",
+      "src/lib/skill.ts",
+      "src/lib/wake-adapters/claude-fire.ts",
     ]) {
       expect(
         deniedPaths([{ filename: "src/lib/a.ts" }, { filename }]),
@@ -983,6 +991,9 @@ describe("auto-merge: read again before merging", () => {
 
   it("stops on an answer it can't read", () => {
     expect(changedSince(facts().pull, null).length).toBeGreaterThan(0);
+    expect(changedSince(facts().pull, now({ labels: undefined }))).toEqual([
+      "labels unreadable",
+    ]);
   });
 
   it("reads the pull request again between judging and the merge call", () => {

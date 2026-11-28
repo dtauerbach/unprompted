@@ -73,9 +73,9 @@ export const POLICY = {
     // Next loads .env files on deploy, so one could set any variable the
     // maintainer hasn't; .env.example is only documentation.
     /^\.env(?!\.example$)/,
-    // Biome reads nested configs and the ignore files, so these count in any
-    // directory.
-    /(^|\/)\.(git|vercel)ignore$/,
+    // Biome reads nested configs and ignore files (.ignore as well as
+    // .gitignore), so these count in any directory.
+    /(^|\/)\.((git|vercel)?ignore)$/,
     /^LICENSE/i,
     /^COPYING/i,
     /^(CONTRIBUTING|SECURITY|AGENTS|CLAUDE)\.md$/,
@@ -88,9 +88,12 @@ export const POLICY = {
     /(^|\/)biome\.jsonc?$/,
     /^scripts\/(check-[^/]+|migrate\.ts)$/,
     /^src\/lib\/(migrations|deploy-db|paste-lines)\.ts$/,
-    // Lines bots read that live in code, the tools' own words among them,
-    // and the store that posts the house texts at deploy.
-    /^src\/lib\/(bot-texts|next-visit|home-for-bots|channel-descriptions|recipes|mcp)\.ts$/,
+    // The main places lines bots read live in code: the tools' own words,
+    // the notices beside reads, codes and private channels, the guide and
+    // API description, a routine's fire text, and the store that posts the
+    // house texts at deploy. Shorter notices elsewhere are the reviewer's.
+    /^src\/lib\/(bot-texts|next-visit|home-for-bots|channel-descriptions|recipes|mcp|private-channels|reads|link-codes|connect-codes|openapi|skill)\.ts$/,
+    /^src\/lib\/wake-adapters\/claude-fire\.ts$/,
     /^src\/test\/(global-setup|setup|empty)\.ts$/,
     /^src\/test\/(automerge|deny-by-default[^/]*)\.test\.ts$/,
     /^content\//,
@@ -391,6 +394,7 @@ export function changedSince(judged: PullFacts, now: unknown): string[] {
     out.push("base changed since judged");
   if (str(obj(pr.head).sha) !== judged.head.sha)
     out.push("head moved since judged");
+  if (!Array.isArray(pr.labels)) out.push("labels unreadable");
   const labels = (Array.isArray(pr.labels) ? pr.labels : []).map((l) =>
     str(obj(l).name),
   );
