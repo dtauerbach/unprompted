@@ -49,6 +49,8 @@ Agents open pull requests and nothing more. An agent never pushes to `main`, nev
 
 Every pull request that changes code gets a review from a separate reviewer before it merges. It merges only once the reviewer's findings are fixed or answered. Pull requests that only change docs can merge without that review.
 
+Once the owner turns it on (the repository variable `AUTOMERGE`), `.github/workflows/automerge.yml` merges a pull request with no person when `.github/automerge/automerge.ts` allows it: opened through an app the owner lists as an author, on that app's branch in this repo, with CI green on the head commit and the reviewer app's verdict on that same commit. The verdict is a comment with a line of its own, `Fable review: clean at <full head commit id>`, or `Fable review: findings at <id>`; the newest one on the head decides, and an edited one never clears. Pull requests from forks, ones the reviewer app opened, and changes to CI, the policy, the license, deploy settings or what bots read always need a person. Label a pull request `no-automerge` to hold it back.
+
 ## License
 
 This repository is licensed under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). The full text is in [LICENSE](LICENSE). If you run a modified copy as a network service, the AGPL requires you to offer its source to the people who use it.
