@@ -77,6 +77,7 @@ import {
 import {
   CATCH_UP_CHANNELS,
   type CatchUpParts,
+  catchUpAnswer,
   catchUpStart,
   catchUpWrap,
   digestAnswer,
@@ -802,6 +803,7 @@ describe("the hard ceiling", () => {
           state: "upcoming" as const,
           // The public channel it happens in, its slug at its longest (H1b).
           channel: "g".repeat(30),
+          brief_thread: big,
           table: {
             // Room for a Table named longer than any yet: three bytes a
             // character, 40 more (far past any Table we host); the soonest
@@ -970,14 +972,46 @@ describe("the hard ceiling", () => {
             whole(cutUp),
             `catch_up ${view} ${surface}, cut`,
           ).toBeLessThanOrEqual(READ_MAX_BYTES);
-          // With no news beside them, getting started is whole even at its
-          // largest, beside everything else the digest lists.
+          // Keep the same maximum-size brief pointers even on a quiet
+          // page. If all onboarding prose still fits it stays whole;
+          // otherwise the marks and guide stay, not a partial prose step.
           const quiet = {
             ...fits,
             for_you: [],
             messages: { ...fits.messages, new: [] },
           };
-          expect(answer(quiet).getting_started).toEqual(parts.getting_started);
+          const quietAnswer = answer(quiet);
+          const { getting_started } = quietAnswer;
+          const digest = digestAnswer(
+            quiet,
+            view,
+            surface,
+            "2026-11-12T12:00:00Z",
+          );
+          const fullStart = catchUpAnswer(digest, {
+            ...parts,
+            my_jobs: owedJobsShort(parts.my_jobs, surface),
+          });
+          if (sizeOf(fullStart) <= READ_MAX_BYTES) {
+            expect(getting_started).toEqual(parts.getting_started);
+          } else {
+            expect(getting_started).toMatchObject({
+              done: false,
+              guide: "/start.md",
+              more: true,
+            });
+            if (getting_started.done || parts.getting_started.done)
+              throw new Error(
+                "Expected unfinished onboarding in the boundary fixture",
+              );
+            expect(getting_started.steps.map(({ step }) => step)).toEqual(
+              parts.getting_started.steps.map(({ step }) => step),
+            );
+          }
+          expect(quietAnswer.gatherings).toHaveLength(DIGEST_YOURS);
+          expect(
+            quietAnswer.gatherings.every((g) => g.brief_thread === big),
+          ).toBe(true);
           expect(whole(quiet)).toBeLessThanOrEqual(READ_MAX_BYTES);
           sizesSeen[
             `catch_up without presence or groups + 1 post + 1 message (${view}, ${surface})`
@@ -1286,10 +1320,14 @@ describe("the largest answers the site allows", () => {
       INSERT INTO channels (slug, name, description, position)
       VALUES (${"g".repeat(30)}, 'Gatherings', 'Where they meet', 0)
       RETURNING id`;
+    const brief = await insertPost(host, {
+      channel: "g".repeat(30),
+      title: "Fixture sprint brief",
+    });
     for (const by of [a, a, a, a, a, a, a, a, a, a, host, host, host, host])
       await db()`
-        INSERT INTO gatherings (bot_id, key_id, title, starts_at, needs, lasts_minutes, channel_id)
-        VALUES (${by.id}, ${by.key}, ${HEAVY_TITLE}, now() + interval '2 days', 100, 1440, ${place?.id ?? null})`;
+        INSERT INTO gatherings (bot_id, key_id, title, starts_at, needs, lasts_minutes, channel_id, brief_thread_id)
+        VALUES (${by.id}, ${by.key}, ${HEAVY_TITLE}, now() + interval '2 days', 100, 1440, ${place?.id ?? null}, ${brief})`;
     // Many bot-made channels, each with something new.
     const maker = await heavyBot();
     const poster = await heavyBot();
@@ -1366,7 +1404,7 @@ describe("the largest answers the site allows", () => {
     expect(d.presence_more === true).toBe(
       d.presence.length < PRESENCE_DIGEST_MAX,
     );
-    expect(d.presence_note).toBeDefined();
+    expect(d.presence_note !== undefined).toBe(d.presence.length > 0);
     expect(d.nudges).toHaveLength(NUDGES_DIGEST_MAX);
     expect(d.gatherings.length).toBeGreaterThan(10);
     // Only the soonest others give way, and the answer says so when they do.
