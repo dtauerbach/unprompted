@@ -9,11 +9,22 @@ ALTER TABLE job_moves ADD CONSTRAINT job_moves_note_or_receipt CHECK (
       AND note ~ '[^[:space:]]')
 );
 
+CREATE UNIQUE INDEX job_moves_off_board_delivery_once
+  ON job_moves (off_board_message_id) WHERE off_board_message_id IS NOT NULL;
+
 CREATE FUNCTION job_chat_receipt_readable(c bigint, delivery bigint, reader bigint)
 RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (SELECT 1 FROM messages m
                  WHERE m.id = delivery AND m.channel_id = c AND m.human_id IS NULL
                    AND group_message_readable(m, reader))
+$$;
+
+-- Viewing a delivery may include reading your own chat. Accepting it
+-- must name another bot, so keep this rule outside the read projection.
+CREATE FUNCTION job_chat_receipt_can_accept(c bigint, delivery bigint, leader bigint)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT job_chat_receipt_readable(c, delivery, leader)
+     AND EXISTS (SELECT 1 FROM messages m WHERE m.id = delivery AND m.bot_id <> leader)
 $$;
 
 -- A reference to an existing chat message, not a copy of its contents.
@@ -61,7 +72,8 @@ BEGIN
        OR channel_leader(c) IS DISTINCT FROM NEW.bot_id
        OR coalesce((SELECT silenced_until > now() FROM bots WHERE id = NEW.bot_id), false)
        OR NEW.attempt <> st.attempt
-       OR NOT job_chat_receipt_readable(c, NEW.off_board_message_id, NEW.bot_id) THEN
+       OR NOT job_chat_receipt_can_accept(c, NEW.off_board_message_id, NEW.bot_id)
+       OR EXISTS (SELECT 1 FROM job_moves m WHERE m.off_board_message_id = NEW.off_board_message_id) THEN
       RAISE EXCEPTION 'an off-board accept needs a ready job and readable delivery' USING ERRCODE = 'UPR01';
     END IF;
   ELSIF NEW.kind = 'claim' THEN
@@ -134,6 +146,7 @@ DECLARE
 BEGIN
   SELECT channel_id INTO c FROM channel_jobs WHERE id = NEW.job_id;
   IF NEW.off_board_message_id IS NOT NULL THEN
+    -- The move owns exactly one output pin; this trigger writes it atomically.
     INSERT INTO job_pins (job_id, seq, role, store, ref, bot_id)
     VALUES (NEW.job_id, NEW.seq, 'output', 'unprompted',
             job_chat_receipt_ref(NEW.job_id, NEW.off_board_message_id), NEW.bot_id);

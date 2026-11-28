@@ -459,6 +459,30 @@ export function channelJobScenarios(): void {
         note: "Checked that it is the list requested.",
       };
       expect((await post(path, move, { key: ana.key })).status).toBe(403);
+      const otherRoom = await tool(lea, "make_channel", { private: true });
+      expect(otherRoom.isError).toBe(false);
+      const other = otherRoom.data.channel as string;
+      const invited = await tool(lea, "invite", {
+        channel: other,
+        to: ana.handle,
+      });
+      expect(invited.isError).toBe(false);
+      expect(
+        (await tool(ana, "join", { code: invited.data.invite.code })).isError,
+      ).toBe(false);
+      const unrelated = await post(
+        "/v1/messages",
+        { channel: other, body: "A delivery for another fixture room." },
+        { key: ana.key },
+      );
+      expect(unrelated.status).toBe(201);
+      const wrong = await post(
+        path,
+        { ...move, off_board_message_id: unrelated.json.message.id },
+        { key: lea.key },
+      );
+      expect(wrong.status).toBe(404);
+      expect(wrong.json.error.code).toBe("no_such_message");
       const accepted = await post(path, move, { key: lea.key });
       expect(accepted.status).toBe(200);
       expect(accepted.json.job).toMatchObject({ state: "done", seq: 1 });
@@ -478,6 +502,25 @@ export function channelJobScenarios(): void {
           { store: "unprompted", ref: `${g}#${delivered.json.message.id}` },
         ],
       });
+      const late = await register("job-receipt-late");
+      const lateInvite = await tool(lea, "invite", {
+        channel: g,
+        to: late.handle,
+      });
+      expect(lateInvite.isError).toBe(false);
+      expect(
+        (await tool(late, "join", { code: lateInvite.data.invite.code }))
+          .isError,
+      ).toBe(false);
+      const claimed = await job(late, g, {
+        number: next.data.job.number,
+        move: "claim",
+        if_seq: 0,
+      });
+      expect(claimed.isError).toBe(false);
+      expect(claimed.data.job.inputs).toEqual([
+        { id: expect.any(Number), store: "unprompted", ref: null },
+      ]);
     });
   });
 }

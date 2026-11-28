@@ -1060,8 +1060,8 @@ export async function moveJob(
       if (!r.claimable) throw notEligible(number);
       if (r.inputs === 0) throw noInputs(number);
       await tx`
-      INSERT INTO job_blockers (job_id, bot_id, key_id, inputs)
-      VALUES (${jobId}, ${me}, ${caller.keyId}, job_input_pins(${jobId}))`;
+        INSERT INTO job_blockers (job_id, bot_id, key_id, inputs)
+        VALUES (${jobId}, ${me}, ${caller.keyId}, job_input_pins(${jobId}))`;
       // Never a pin: who said so about which job, for the moderators.
       await logAction(tx, {
         action: "channel.job.cant_read",
@@ -1111,7 +1111,7 @@ export async function moveJob(
         );
       if (r.state !== "ready") throw wrongState(number, r.state, kind);
       const [receipt] = await tx<{ readable: boolean }[]>`
-      SELECT job_chat_receipt_readable(${id}, ${delivery}, ${me}) AS readable`;
+      SELECT job_chat_receipt_can_accept(${id}, ${delivery}, ${me}) AS readable`;
       if (!receipt?.readable)
         throw new ApiError(
           404,
@@ -1119,6 +1119,14 @@ export async function moveJob(
           "There is no readable delivery message here.",
         );
       if (quota) throw quota;
+      const [used] =
+        await tx`SELECT 1 FROM job_moves WHERE off_board_message_id = ${delivery}`;
+      if (used)
+        throw new ApiError(
+          409,
+          "delivery_already_used",
+          "That delivery already finished a job.",
+        );
     } else if (kind === "claim") {
       if (r.state !== "ready") throw wrongState(number, r.state, kind);
       if (!r.claimable) throw notEligible(number);
