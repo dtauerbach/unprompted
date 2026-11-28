@@ -21,6 +21,7 @@ const SHA = "a".repeat(40);
 const OLD = "b".repeat(40);
 const MAIN = "c".repeat(40);
 const ELSEWHERE = "d".repeat(40);
+const MERGE = "f".repeat(40);
 const T = "2026-11-28T12:00:00Z";
 
 const codex = { slug: "chatgpt-codex-connector" };
@@ -95,6 +96,7 @@ function facts(
     branchPulls: [],
     retargeted: false,
     checkedAt: "2026-11-28T13:00:00Z",
+    testMerge: "ok",
     comments: [verdict(10, "clean")],
     commentsComplete: true,
     onMain: { [MAIN]: true },
@@ -191,6 +193,15 @@ describe("auto-merge: who and where", () => {
     // Its CI runs share the branch and head, but ran against its own base.
     expect(reasons(facts({ branchPulls: [9] }))).toContain(
       "branch also used by #9",
+    );
+  });
+
+  it("refuses when GitHub's test merge isn't of main's tip and the head, since its files are what merging brings", () => {
+    expect(reasons(facts({ testMerge: "stale" }))).toContain(
+      "test merge stale, not of main and the head",
+    );
+    expect(reasons(facts({ testMerge: "missing" }))).toContain(
+      "test merge missing, not of main and the head",
     );
   });
 
@@ -542,6 +553,7 @@ describe("auto-merge: gathering the facts", () => {
   const PULLS_AT = `/repos/${REPO}/commits/${SHA}/pulls?per_page=100&page=1`;
   const COMMENTS = `/repos/${REPO}/issues/7/comments?per_page=100&page=1`;
   const ON_MAIN = `/repos/${REPO}/compare/${OLD}...main`;
+  const MERGE_CMP = `/repos/${REPO}/compare/${MAIN}...${MERGE}`;
 
   function comment(body: string, over: Record<string, unknown> = {}) {
     return {
@@ -570,7 +582,15 @@ describe("auto-merge: gathering the facts", () => {
         labels: [{ name: "x" }],
         base: { ref: "main", sha: MAIN, repo: { full_name: REPO } },
         head: { ref: "dot/w", sha: SHA, repo: { full_name: REPO } },
+        merge_commit_sha: MERGE,
         performed_via_github_app: null,
+      },
+      [`/repos/${REPO}/branches/main`]: { commit: { sha: MAIN } },
+      [`/repos/${REPO}/commits/${MERGE}`]: {
+        parents: [{ sha: MAIN }, { sha: SHA }],
+      },
+      [MERGE_CMP]: {
+        files: [{ filename: "src/lib/f0.ts", status: "modified" }],
       },
       [CMP]: {
         status: "ahead",
@@ -672,6 +692,54 @@ describe("auto-merge: gathering the facts", () => {
     expect(asked.some((p) => p.includes("/pulls/7/files"))).toBe(false);
   });
 
+  it("adds the files of GitHub's test merge, which a head with two merge bases can hide from the compare", async () => {
+    // The head reverts a test to an old merge base's copy: the compare from
+    // main misses it, the test merge deletes it.
+    const { f } = await gathered(
+      api({
+        [CMP]: { files: [{ filename: "src/lib/a.ts", status: "modified" }] },
+        [MERGE_CMP]: {
+          files: [
+            { filename: "src/lib/a.ts", status: "modified" },
+            { filename: "src/test/nudges.test.ts", status: "removed" },
+          ],
+        },
+      }),
+    );
+    expect(f.testMerge).toBe("ok");
+    expect(f.files).toEqual([
+      { filename: "src/lib/a.ts", status: "modified" },
+      { filename: "src/test/nudges.test.ts", status: "removed" },
+    ]);
+    expect(deniedPaths(f.files)).toEqual(["src/test/nudges.test.ts"]);
+  });
+
+  it("marks a test merge of another main commit or another head as stale, and none as missing", async () => {
+    for (const parents of [
+      [{ sha: OLD }, { sha: SHA }],
+      [{ sha: MAIN }, { sha: OLD }],
+      [{ sha: MAIN }],
+      [{ sha: MAIN }, { sha: SHA }, { sha: OLD }],
+    ]) {
+      const { f, asked } = await gathered(
+        api({ [`/repos/${REPO}/commits/${MERGE}`]: { parents } }),
+      );
+      expect(f.testMerge, JSON.stringify(parents)).toBe("stale");
+      expect(asked).not.toContain(MERGE_CMP);
+    }
+    const answers = api();
+    const pr = answers[`/repos/${REPO}/pulls/7`] as Record<string, unknown>;
+    answers[`/repos/${REPO}/pulls/7`] = { ...pr, merge_commit_sha: null };
+    expect((await gathered(answers)).f.testMerge).toBe("missing");
+  });
+
+  it("counts a test merge compare cut at its limit as incomplete", async () => {
+    const full = Array.from({ length: 300 }, (_, i) => ({ filename: `f${i}` }));
+    expect(
+      (await gathered(api({ [MERGE_CMP]: { files: full } }))).f.filesComplete,
+    ).toBe(false);
+  });
+
   it("counts a compare cut at its limit, or with no file list, as incomplete", async () => {
     const full = Array.from({ length: 300 }, (_, i) => ({ filename: `f${i}` }));
     expect(
@@ -702,10 +770,18 @@ describe("auto-merge: gathering the facts", () => {
   });
 
   it("finds a change of base, and counts a cut history as one", async () => {
-    expect(
-      (await gathered(api({ [EVENTS]: [{ event: "base_ref_changed" }] }))).f
-        .retargeted,
-    ).toBe(true);
+    for (const event of [
+      "base_ref_changed",
+      "automatic_base_change_succeeded",
+      "automatic_base_change_failed",
+      "base_ref_force_pushed",
+      "base_ref_deleted",
+    ]) {
+      expect(
+        (await gathered(api({ [EVENTS]: [{ event }] }))).f.retargeted,
+        event,
+      ).toBe(true);
+    }
     const page = Array.from({ length: 100 }, () => ({ event: "labeled" }));
     const cut = Object.fromEntries(
       Array.from({ length: 10 }, (_, i) => [
@@ -819,6 +895,14 @@ describe("auto-merge: the workflow", () => {
     // The workflow's own default is read-only; only the one job writes.
     expect(code).toMatch(/^permissions:\n {2}contents: read$/m);
     expect(code).toContain("actions: read");
+    expect(code).not.toContain("checks:");
+  });
+
+  it("runs on a comment only when the reviewer app posted it", () => {
+    expect(code).toContain(
+      "github.event.comment.performed_via_github_app.slug == 'claude'",
+    );
+    expect(POLICY.reviewer).toBe("claude");
   });
 
   it("puts nothing from the event into a shell line", () => {

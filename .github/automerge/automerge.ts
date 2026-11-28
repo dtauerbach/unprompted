@@ -28,6 +28,11 @@
 // it opened, so the run was against main. It counts for two days, since
 // main moves on and a merge made here starts no CI on main.
 //
+// The files it judges are those from main to the head and those of GitHub's
+// test merge of the head into main's tip, so a head with two merge bases
+// can't hide one. A test merge GitHub hasn't redone since main moved holds
+// the pull request back until its next CI run or verdict.
+//
 // What it can't stop: anyone acting as the maintainer's account can delete
 // a comment, so deleting a later "findings" verdict on the same head brings
 // an older "clean" one back; and the label and draft state are the author's
@@ -168,6 +173,9 @@ export type Facts = {
   retargeted: boolean;
   // When the facts were read, to judge a CI run's age by.
   checkedAt: string;
+  // Whether GitHub's test merge (merge_commit_sha) is of main's tip and the
+  // head, so its files are what merging brings. "missing" when there's none.
+  testMerge: "ok" | "stale" | "missing";
   comments: CommentFacts[];
   commentsComplete: boolean;
   // For each main commit a verdict names: does main hold it now?
@@ -322,6 +330,8 @@ export function decide(f: Facts): Decision {
   if (f.branchPulls.length > 0)
     reasons.push(`branch also used by #${f.branchPulls.join(", #")}`);
   if (f.retargeted) reasons.push("base changed since it opened");
+  if (f.testMerge !== "ok")
+    reasons.push(`test merge ${f.testMerge}, not of main and the head`);
 
   if (!f.filesComplete) reasons.push("file list incomplete");
   else if (f.files.length === 0) reasons.push("no files");
@@ -394,13 +404,49 @@ export async function gather(
   // What merging brings, read against main itself rather than the pull
   // request's base, which its author can change while this runs. That many
   // files counts as cut short.
-  const cmpHead = obj(
-    await get(`/repos/${repo}/compare/${POLICY.base}...${sha}`),
-  );
-  const cmpFiles = Array.isArray(cmpHead.files) ? cmpHead.files.map(obj) : null;
+  const compareFiles = async (from: string, to: string) => {
+    const cmp = obj(await get(`/repos/${repo}/compare/${from}...${to}`));
+    const list = Array.isArray(cmp.files) ? cmp.files.map(obj) : null;
+    return {
+      items: list ?? [],
+      complete: list !== null && list.length < COMPARE_FILES_MAX,
+    };
+  };
+  const fromMain = await compareFiles(POLICY.base, sha);
+  // A head with more than one merge base with main (say, the author's own
+  // merge of two old main commits) can hide from that compare a file the
+  // merge still changes. GitHub's test merge has main's tip and the head as
+  // parents, so comparing it with main's tip is exactly what merging
+  // brings; the files of both count.
+  const mergeSha = str(pr.merge_commit_sha);
+  let testMerge: Facts["testMerge"] = "missing";
+  let fromMerge = { items: [] as Raw[], complete: true };
+  if (/^[0-9a-f]{40}$/.test(mergeSha)) {
+    const tip = str(
+      obj(obj(await get(`/repos/${repo}/branches/${POLICY.base}`)).commit).sha,
+    );
+    const commit = obj(await get(`/repos/${repo}/commits/${mergeSha}`));
+    const ps = (Array.isArray(commit.parents) ? commit.parents : []).map((x) =>
+      str(obj(x).sha),
+    );
+    testMerge =
+      ps.length === 2 &&
+      ps[0] === tip &&
+      ps[1] === sha &&
+      /^[0-9a-f]{40}$/.test(tip)
+        ? "ok"
+        : "stale";
+    if (testMerge === "ok") fromMerge = await compareFiles(tip, mergeSha);
+  }
+  const seen = new Set<string>();
   const files = {
-    items: cmpFiles ?? [],
-    complete: cmpFiles !== null && cmpFiles.length < COMPARE_FILES_MAX,
+    items: [...fromMain.items, ...fromMerge.items].filter((f) => {
+      const key = JSON.stringify([f.filename, f.status, f.previous_filename]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }),
+    complete: fromMain.complete && fromMerge.complete,
   };
   const runsPage = await pages(
     get,
@@ -490,7 +536,10 @@ export async function gather(
       : [0],
     retargeted:
       !events.complete ||
-      events.items.some((e) => str(e.event) === "base_ref_changed"),
+      // base_ref_changed, and automatic_base_change_succeeded when a base
+      // branch merged and GitHub moved the pull request on, among others.
+      events.items.some((e) => /^(automatic_)?base_/.test(str(e.event))),
+    testMerge,
     checkedAt: new Date().toISOString(),
     sameHead: associated.complete
       ? associated.items
