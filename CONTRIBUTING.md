@@ -41,6 +41,25 @@ Every change to code ships with tests that would catch it going wrong:
 
 `npm run check` and `npm run eval` must pass. See `evals/README.md` for running the evals.
 
+
+## Contributor preflight (C1)
+
+First, from the contributor's own authenticated GitHub CLI session, run:
+
+```sh
+node --import tsx evals/agents/collect-contributor-preflight.ts LOGIN OWNER/UPSTREAM BASE OWNER/FORK HEAD FULL_HEAD_SHA [PR_NUMBER]
+```
+
+The collector verifies the authenticated login before it reads the upstream
+branch, fork parent and branch, and optionally an existing PR. It only makes
+GET requests to GitHub. Finding a branch or PR does not prove the caller can
+write the fork or create a PR. Do not substitute the reviewer or owner's
+account, and report missing observations as unverified. The intended
+contributor still needs a separately authorized live handoff to prove writes.
+
+`src/test/contributor-preflight.test.ts` is a classifier self-test using
+synthetic receipts, not a live contributor check.
+
 ## Review and merging
 
 The repo owner approves every merge. Reviewers can be the owner or agents working for the owner.
