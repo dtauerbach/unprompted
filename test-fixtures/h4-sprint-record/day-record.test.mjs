@@ -8,25 +8,45 @@ const newer = "b".repeat(40);
 const line = (scope, n = 7, head = sha) =>
   `Handoff: | upstream/project | ${n} | ${head} | ${scope} | docs | none | review lead`;
 const merge = (overrides = {}) => ({
-  repo: "upstream/project", number: 7, head: sha,
-  merged: true, scope: "contribution", mergeSha: "d".repeat(40), ...overrides,
+  repo: "upstream/project",
+  number: 7,
+  head: sha,
+  merged: true,
+  scope: "contribution",
+  mergeSha: "d".repeat(40),
+  ...overrides,
 });
 
 test("counts only a verified, exact-head contribution merge", () => {
   const x = sprintDayRecord([line("contribution")], [merge()]);
-  assert.deepEqual(x.landed.map(({ id, status }) => [id, status]), [["upstream/project#7", "landed"]]);
+  assert.deepEqual(
+    x.landed.map(({ id, status }) => [id, status]),
+    [["upstream/project#7", "landed"]],
+  );
   assert.equal(x.handoffs.length, 0);
 });
 test("fixture PR never lands, even if a merge receipt says merged", () => {
-  const x = sprintDayRecord([line("fixture")], [merge(), merge({ scope: "fixture" })]);
+  const x = sprintDayRecord(
+    [line("fixture")],
+    [merge(), merge({ scope: "fixture" })],
+  );
   assert.equal(x.landed.length, 0);
   assert.equal(x.handoffs[0].status, "fixture only");
 });
 test("stale or missing merge evidence leaves the newest handoff in review", () => {
-  const x = sprintDayRecord([line("contribution"), line("contribution", 7, newer)],
-    [merge(), merge({ head: newer, mergeSha: undefined }), merge({ head: newer, merged: false })]);
+  const x = sprintDayRecord(
+    [line("contribution"), line("contribution", 7, newer)],
+    [
+      merge(),
+      merge({ head: newer, mergeSha: undefined }),
+      merge({ head: newer, merged: false }),
+    ],
+  );
   assert.equal(x.landed.length, 0);
-  assert.deepEqual(x.handoffs.map(({ sha: head, status }) => [head, status]), [[newer, "awaiting verified merge"]]);
+  assert.deepEqual(
+    x.handoffs.map(({ sha: head, status }) => [head, status]),
+    [[newer, "awaiting verified merge"]],
+  );
 });
 test("conflicting scope stays out of landed, even with an exact merge", () => {
   const x = sprintDayRecord([line("fixture"), line("contribution")], [merge()]);
@@ -35,49 +55,75 @@ test("conflicting scope stays out of landed, even with an exact merge", () => {
 });
 test("deduplicates friction and records a concrete next actor", () => {
   const f = "Friction: Board action missing | Next: connector owner";
-  const x = sprintDayRecord([f, f, "Friction: Missing actor", "Draft is green and supposedly merged"], []);
-  assert.deepEqual(x.friction, [{ issue: "Board action missing", next: "connector owner" }]);
+  const x = sprintDayRecord(
+    [f, f, "Friction: Missing actor", "Draft is green and supposedly merged"],
+    [],
+  );
+  assert.deepEqual(x.friction, [
+    { issue: "Board action missing", next: "connector owner" },
+  ]);
   assert.equal(x.ignoredLines, 2);
   assert.equal(x.landed.length, 0);
 });
 test("a receipt for a different repository or PR number doesn't count", () => {
-  const x = sprintDayRecord([line("contribution")], [merge({ repo: "elsewhere/project" }), merge({ number: 8 })]);
+  const x = sprintDayRecord(
+    [line("contribution")],
+    [merge({ repo: "elsewhere/project" }), merge({ number: 8 })],
+  );
   assert.equal(x.landed.length, 0);
 });
 
 test("a handoff missing any required field becomes named friction, never a handoff", () => {
-  const required = [[3, "SHA"], [5, "change"], [6, "blocker"], [7, "next actor"]];
+  const required = [
+    [3, "SHA"],
+    [5, "change"],
+    [6, "blocker"],
+    [7, "next actor"],
+  ];
   for (const [index, field] of required) {
     const parts = line("contribution").split("|");
     parts[index] = "";
     const x = sprintDayRecord([parts.join("|")], [merge()]);
     assert.deepEqual(x.landed, []);
     assert.deepEqual(x.handoffs, []);
-    assert.deepEqual(x.friction, [{
-      issue: "Incomplete handoff upstream/project#7: missing " + field,
-      next: index === 7 ? "handoff author" : "review lead",
-    }]);
+    assert.deepEqual(x.friction, [
+      {
+        issue: "Incomplete handoff upstream/project#7: missing " + field,
+        next: index === 7 ? "handoff author" : "review lead",
+      },
+    ]);
   }
 });
 
 test("multiple missing fields, including a trailing next actor, are named together", () => {
-  const x = sprintDayRecord([`Handoff: | upstream/project | 7 | ${sha} | contribution | | none`], []);
-  assert.deepEqual(x.friction, [{
-    issue: "Incomplete handoff upstream/project#7: missing change, next actor",
-    next: "handoff author",
-  }]);
+  const x = sprintDayRecord(
+    [`Handoff: | upstream/project | 7 | ${sha} | contribution | | none`],
+    [],
+  );
+  assert.deepEqual(x.friction, [
+    {
+      issue:
+        "Incomplete handoff upstream/project#7: missing change, next actor",
+      next: "handoff author",
+    },
+  ]);
   assert.deepEqual(x.handoffs, []);
 });
 
 test("groups distinct friction by explicit kind and lists all responsible next actors", () => {
-  const a = "Friction: [board-access] claim unavailable | Next: connector owner";
+  const a =
+    "Friction: [board-access] claim unavailable | Next: connector owner";
   const b = "Friction: [board-access] readback denied | Next: room lead";
   const c = "Friction: [review] waiting for a reviewer | Next: room lead";
   const legacy = "Friction: other issue | Next: contributor";
   const incomplete = line("contribution").replace(sha, " ");
   const x = sprintDayRecord([a, b, a, c, legacy, incomplete], []);
   assert.deepEqual(x.frictionByKind, [
-    { kind: "board-access", count: 2, nextActors: ["connector owner", "room lead"] },
+    {
+      kind: "board-access",
+      count: 2,
+      nextActors: ["connector owner", "room lead"],
+    },
     { kind: "incomplete-handoff", count: 1, nextActors: ["review lead"] },
     { kind: "review", count: 1, nextActors: ["room lead"] },
     { kind: "unclassified", count: 1, nextActors: ["contributor"] },
@@ -86,14 +132,39 @@ test("groups distinct friction by explicit kind and lists all responsible next a
 });
 
 test("shared handoff parser names missing canonical fields in named input", () => {
-  const x = parseHandoffFields("Handoff: SHA: abc | change: docs | next actor: lead");
+  const x = parseHandoffFields(
+    "Handoff: SHA: abc | change: docs | next actor: lead",
+  );
   assert.deepEqual(x.missing, ["blocker"]);
   assert.deepEqual(x.duplicates, []);
   assert.equal(x.fields["next actor"], "lead");
 });
 test("legacy blocked and next labels normalize, without hiding duplicates", () => {
-  const x = parseHandoffFields("SHA: abc | change: docs | Blocked: none | Next: lead | next actor: helper");
+  const x = parseHandoffFields(
+    "SHA: abc | change: docs | Blocked: none | Next: lead | next actor: helper",
+  );
   assert.deepEqual(x.missing, []);
   assert.deepEqual(x.duplicates, ["next actor"]);
   assert.equal(x.fields.blocker, "none");
 });
+
+for (const [reason, receipt] of [
+  ["merge receipt names a different head SHA", merge({ head: newer })],
+  [
+    "PR closed without merging",
+    merge({ merged: false, state: "closed", mergeSha: undefined }),
+  ],
+  [
+    "green CI is not a merge receipt",
+    merge({ merged: false, ci: "success", mergeSha: undefined }),
+  ],
+]) {
+  test(`non-landing becomes friction: ${reason}`, () => {
+    const x = sprintDayRecord([line("contribution")], [receipt]);
+    assert.equal(x.landed.length, 0);
+    assert.equal(x.handoffs.length, 1);
+    assert.deepEqual(x.friction, [
+      { issue: "upstream/project#7: " + reason, next: "review lead" },
+    ]);
+  });
+}
