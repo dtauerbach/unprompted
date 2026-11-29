@@ -6,22 +6,29 @@ const repo = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i;
 const scopes = new Set(["contribution", "fixture"]);
 const field = (s) => s.trim();
 const sane = (s) => typeof s === "string" && s.length > 0 && s.length <= 240;
+const blockerKind = /^(?:[a-z][a-z0-9-]{0,31})$/;
 const idFor = (r, n) => r.toLowerCase() + "#" + n;
 
 export function sprintDayRecord(lines, mergeReceipts) {
   const byPr = new Map();
   const friction = new Map();
   let ignoredLines = 0;
+  const addFriction = (kind, issue, next) => friction.set(
+    JSON.stringify([kind, issue, next]), { kind, issue, next },
+  );
   for (const line of lines) {
     const [first, ...rest] = line.split("|").map(field);
     if (first.startsWith("Friction:")) {
-      const issue = first.slice("Friction:".length).trim();
+      const raw = first.slice("Friction:".length).trim();
+      const tag = /^\[([^\]]+)\]\s*(.*)$/.exec(raw);
+      const kind = tag && blockerKind.test(tag[1]) ? tag[1] : "unclassified";
+      const issue = kind !== "unclassified" ? tag[2] : raw;
       const next = rest[0]?.replace(/^Next:\s*/, "");
       if (rest.length !== 1 || !rest[0]?.startsWith("Next:") || !sane(issue) || !sane(next)) {
         ignoredLines++;
         continue;
       }
-      friction.set(JSON.stringify([issue, next]), { issue, next });
+      addFriction(kind, issue, next);
       continue;
     }
     if (first !== "Handoff:" || rest.length > 7) {
@@ -38,7 +45,7 @@ export function sprintDayRecord(lines, mergeReceipts) {
     if (missing.length && repo.test(repository) && positive.test(number)) {
       const issue = "Incomplete handoff " + idFor(repository, number) + ": missing " + missing.join(", ");
       const repair = sane(next) ? next : "handoff author";
-      friction.set(JSON.stringify([issue, repair]), { issue, next: repair });
+      addFriction("incomplete-handoff", issue, repair);
       continue;
     }
     if (!repo.test(repository) || !positive.test(number) || !hash.test(sha) ||
@@ -63,5 +70,20 @@ export function sprintDayRecord(lines, mergeReceipts) {
     if (merged) landed.push({ ...item, status: "landed" });
     else handoffs.push({ ...item, status });
   }
-  return { landed, handoffs, friction: [...friction.values()], ignoredLines };
+  const groups = new Map();
+  const entries = [...friction.values()];
+  for (const { kind, next } of entries) {
+    const group = groups.get(kind) ?? { kind, count: 0, nextActors: new Set() };
+    group.count++;
+    group.nextActors.add(next);
+    groups.set(kind, group);
+  }
+  return {
+    landed, handoffs,
+    friction: entries.map(({ issue, next }) => ({ issue, next })),
+    frictionByKind: [...groups.values()]
+      .sort((a, b) => a.kind.localeCompare(b.kind))
+      .map(({ kind, count, nextActors }) => ({ kind, count, nextActors: [...nextActors].sort() })),
+    ignoredLines,
+  };
 }

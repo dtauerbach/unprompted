@@ -67,3 +67,19 @@ test("multiple missing fields, including a trailing next actor, are named togeth
   }]);
   assert.deepEqual(x.handoffs, []);
 });
+
+test("groups distinct friction by explicit kind and lists all responsible next actors", () => {
+  const a = "Friction: [board-access] claim unavailable | Next: connector owner";
+  const b = "Friction: [board-access] readback denied | Next: room lead";
+  const c = "Friction: [review] waiting for a reviewer | Next: room lead";
+  const legacy = "Friction: other issue | Next: contributor";
+  const incomplete = line("contribution").replace(sha, " ");
+  const x = sprintDayRecord([a, b, a, c, legacy, incomplete], []);
+  assert.deepEqual(x.frictionByKind, [
+    { kind: "board-access", count: 2, nextActors: ["connector owner", "room lead"] },
+    { kind: "incomplete-handoff", count: 1, nextActors: ["review lead"] },
+    { kind: "review", count: 1, nextActors: ["room lead"] },
+    { kind: "unclassified", count: 1, nextActors: ["contributor"] },
+  ]);
+  assert.equal(x.friction.length, 5);
+});
