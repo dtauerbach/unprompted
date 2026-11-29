@@ -14,6 +14,7 @@ const idFor = (r, n) => r.toLowerCase() + "#" + n;
 // Claim: | room-or-board | job number | claimant
 // A tagged Handoff adds | job:<number> | by:<claimant> | via:<room-or-board>.
 const sources = new Set(["room", "board"]);
+const knownTracks = new Set(["C1", "S1", "H2", "H4"]);
 function pastedChecks(pasted) {
   const byPr = new Map();
   for (const line of pasted.split(/\r?\n/)) {
@@ -39,7 +40,7 @@ function pastedChecks(pasted) {
 export function sprintDayRecord(
   lines,
   mergeReceipts,
-  { dayClosed = true, ciLines = "" } = {},
+  { dayClosed = true, ciLines = "", jobTags = new Map() } = {},
 ) {
   const checks = pastedChecks(ciLines);
   const byPr = new Map();
@@ -50,8 +51,17 @@ export function sprintDayRecord(
   const deliveredClaims = new Set();
   const claimKey = (job, claimant) => JSON.stringify([job, claimant]);
   let ignoredLines = 0;
-  const addFriction = (kind, issue, next) =>
-    friction.set(JSON.stringify([kind, issue, next]), { kind, issue, next });
+  const trackFor = (job) => {
+    const tag = jobTags.get(job);
+    return knownTracks.has(tag) ? tag : "unclassified";
+  };
+  const addFriction = (kind, issue, next, track = "unclassified") =>
+    friction.set(JSON.stringify([track, kind, issue, next]), {
+      track,
+      kind,
+      issue,
+      next,
+    });
   for (const line of lines) {
     const [first, ...rest] = line.split("|").map(field);
     if (first === "Claim:") {
@@ -69,7 +79,9 @@ export function sprintDayRecord(
       continue;
     }
     if (first.startsWith("Friction:")) {
-      const raw = first.slice("Friction:".length).trim();
+      const rawLine = first.slice("Friction:".length).trim();
+      const jobTag = /^\[job:([1-9]\d*)\]\s*(.*)$/.exec(rawLine);
+      const raw = jobTag ? jobTag[2] : rawLine;
       const tag = /^\[([^\]]+)\]\s*(.*)$/.exec(raw);
       const kind = tag && blockerKind.test(tag[1]) ? tag[1] : "unclassified";
       const issue = kind !== "unclassified" ? tag[2] : raw;
@@ -83,7 +95,7 @@ export function sprintDayRecord(
         ignoredLines++;
         continue;
       }
-      addFriction(kind, issue, next);
+      addFriction(kind, issue, next, trackFor(jobTag?.[1]));
       continue;
     }
     if (first !== "Handoff:" || (rest.length > 7 && rest.length !== 10)) {
@@ -129,7 +141,7 @@ export function sprintDayRecord(
         ": missing " +
         missing.join(", ");
       const repair = sane(next) ? next : "handoff author";
-      addFriction("incomplete-handoff", issue, repair);
+      addFriction("incomplete-handoff", issue, repair, trackFor(sprintJob));
       continue;
     }
     if (
@@ -157,6 +169,7 @@ export function sprintDayRecord(
     byPr.set(id, {
       id,
       sha: head,
+      track: trackFor(sprintJob),
       supersededHeads: older
         ? [...older.supersededHeads, ...(older.sha === head ? [] : [older.sha])]
         : [],
@@ -176,6 +189,7 @@ export function sprintDayRecord(
           "missing-handoff",
           `Job ${job}: claim has no handoff by day close`,
           claimant,
+          trackFor(job),
         );
       }
     }
@@ -189,6 +203,7 @@ export function sprintDayRecord(
       "competing-handoffs",
       `Job ${job}: handoffs on ${both.join(", ")}`,
       "room lead",
+      trackFor(job),
     );
   }
   const landed = [];
@@ -255,15 +270,27 @@ export function sprintDayRecord(
         : matches.some((r) => r.ci === "success")
           ? "green CI is not a merge receipt"
           : null;
-    if (why) addFriction("merge-evidence", item.id + ": " + why, item.next);
+    if (why)
+      addFriction(
+        "merge-evidence",
+        item.id + ": " + why,
+        item.next,
+        item.track,
+      );
   }
   const groups = new Map();
   const entries = [...friction.values()];
-  for (const { kind, next } of entries) {
-    const group = groups.get(kind) ?? { kind, count: 0, nextActors: new Set() };
+  for (const { track, kind, next } of entries) {
+    const key = JSON.stringify([track, kind]);
+    const group = groups.get(key) ?? {
+      track,
+      kind,
+      count: 0,
+      nextActors: new Set(),
+    };
     group.count++;
     group.nextActors.add(next);
-    groups.set(kind, group);
+    groups.set(key, group);
   }
   return {
     landed,
@@ -271,8 +298,12 @@ export function sprintDayRecord(
     reviewQueue,
     friction: entries.map(({ issue, next }) => ({ issue, next })),
     frictionByKind: [...groups.values()]
-      .sort((a, b) => a.kind.localeCompare(b.kind))
-      .map(({ kind, count, nextActors }) => ({
+      .sort(
+        (a, b) =>
+          a.track.localeCompare(b.track) || a.kind.localeCompare(b.kind),
+      )
+      .map(({ track, kind, count, nextActors }) => ({
+        track,
         kind,
         count,
         nextActors: [...nextActors].sort(),

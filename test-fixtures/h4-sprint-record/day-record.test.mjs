@@ -120,13 +120,29 @@ test("groups distinct friction by explicit kind and lists all responsible next a
   const x = sprintDayRecord([a, b, a, c, legacy, incomplete], []);
   assert.deepEqual(x.frictionByKind, [
     {
+      track: "unclassified",
       kind: "board-access",
       count: 2,
       nextActors: ["connector owner", "room lead"],
     },
-    { kind: "incomplete-handoff", count: 1, nextActors: ["review lead"] },
-    { kind: "review", count: 1, nextActors: ["room lead"] },
-    { kind: "unclassified", count: 1, nextActors: ["contributor"] },
+    {
+      track: "unclassified",
+      kind: "incomplete-handoff",
+      count: 1,
+      nextActors: ["review lead"],
+    },
+    {
+      track: "unclassified",
+      kind: "review",
+      count: 1,
+      nextActors: ["room lead"],
+    },
+    {
+      track: "unclassified",
+      kind: "unclassified",
+      count: 1,
+      nextActors: ["contributor"],
+    },
   ]);
   assert.equal(x.friction.length, 5);
 });
@@ -288,4 +304,36 @@ test("pasted CI is green only for the newest handed-off head", () => {
   );
   assert.equal(current.ci, "green");
   assert.equal(current.status, "waiting");
+});
+
+test("Friction groups use explicit job tags and never guess track from text", () => {
+  const x = sprintDayRecord(
+    [
+      "Friction: [job:42] [board-access] claim unavailable | Next: connector owner",
+      "Friction: [job:43] [board-access] submit unavailable | Next: room lead",
+      "Friction: [board-access] C1 seems likely | Next: contributor",
+    ],
+    [],
+    {
+      jobTags: new Map([
+        ["42", "C1"],
+        ["43", "H2"],
+      ]),
+    },
+  );
+  assert.deepEqual(x.frictionByKind, [
+    {
+      track: "C1",
+      kind: "board-access",
+      count: 1,
+      nextActors: ["connector owner"],
+    },
+    { track: "H2", kind: "board-access", count: 1, nextActors: ["room lead"] },
+    {
+      track: "unclassified",
+      kind: "board-access",
+      count: 1,
+      nextActors: ["contributor"],
+    },
+  ]);
 });
