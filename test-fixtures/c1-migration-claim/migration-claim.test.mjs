@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkMigrationClaim } from "./migration-claim.mjs";
+import {
+  checkMigrationBranch,
+  checkMigrationClaim,
+} from "./migration-claim.mjs";
 
 const fixture = {
   claimant: "contributor",
@@ -51,4 +54,53 @@ test("all four reserved numbers stay excluded even if the checked-in tree is emp
   });
   assert.equal(result.status, "reserved");
   assert.equal(result.nextFree, 105);
+});
+
+const branchFiles = ["db/migrations/119_a.sql", "db/migrations/120_b.sql"];
+const branchClaim = (number, file) => ({
+  number,
+  claimant: "contributor",
+  file,
+});
+test("both new files need their own exact claims", () => {
+  const claims = [branchClaim(119, branchFiles[0])];
+  const one = checkMigrationBranch({
+    ...fixture,
+    files: branchFiles,
+    claims,
+    openDrafts: [],
+  });
+  assert.deepEqual(
+    one.map(({ status }) => status),
+    ["claimed", "unclaimed"],
+  );
+  const both = checkMigrationBranch({
+    ...fixture,
+    files: branchFiles,
+    openDrafts: [],
+    claims: [...claims, branchClaim(120, branchFiles[1])],
+  });
+  assert.deepEqual(
+    both.map(({ status }) => status),
+    ["claimed", "claimed"],
+  );
+});
+test("two open drafts sharing a number name both files and a successor after both", () => {
+  const other = "db/migrations/119_other.sql";
+  const x = checkMigrationBranch({
+    ...fixture,
+    files: branchFiles,
+    claims: branchFiles.map((file, i) => branchClaim(i + 119, file)),
+    openDrafts: [
+      { draft: "other draft", files: [other, "db/migrations/121_extra.sql"] },
+    ],
+  });
+  assert.deepEqual(x[0], {
+    file: branchFiles[0],
+    number: 119,
+    status: "clash",
+    conflicts: [{ draft: "other draft", file: other }],
+    nextFree: 122,
+  });
+  assert.equal(x[1].status, "claimed");
 });
