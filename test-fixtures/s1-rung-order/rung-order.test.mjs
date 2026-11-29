@@ -183,3 +183,30 @@ test("after revise main picks the later duty anchor, not the already-past deadli
     dueAt: 42 * minute,
   });
 });
+
+test("rung 2 records no wake when every alternative is ineligible, without replay", () => {
+  const frozen = { id: "frozen", order: 2, reachable: false, eligible: true };
+  const offered = { id: "offered", order: 3, reachable: true, eligible: true };
+  const j = {
+    ...job,
+    holder: "lead",
+    candidates: [job.candidates[0], frozen, offered],
+  };
+  const records = elapsed(22);
+  const row = nextBotRung(j, records, 37 * minute);
+  assert.deepEqual(row, { rung: 2, target: null, dueAt: 37 * minute });
+  records.set(row.rung, 37 * minute);
+  const replay = nextBotRung(
+    { ...j, standingOffer: null },
+    records,
+    80 * minute,
+  );
+  assert.equal(replay, null);
+  assert.deepEqual(
+    [...records.entries()],
+    [
+      [1, 22 * minute],
+      [2, 37 * minute],
+    ],
+  );
+});
