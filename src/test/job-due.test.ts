@@ -522,6 +522,45 @@ async function clockRound() {
 }
 
 describe("the clock dispatches bot-only overdue rungs", () => {
+  it.each([
+    "woken",
+    "no-wake at cap",
+    "rung 2 alternative",
+  ])("records only the three approved overdue detail fields for %s", async (kind) => {
+    const f = await fixture();
+    await f.claim();
+    let rung = 1;
+    let woken = true;
+
+    if (kind === "rung 2 alternative") {
+      await f.submit();
+      await age(f.job, 26);
+      expect(await make(f.job, 1)).toHaveLength(1);
+      await ageRung(f.job, 1);
+      rung = 2;
+    } else {
+      await age(f.job, 11);
+      if (kind === "no-wake at cap") {
+        await setSilenced(db(), f.holder.handle, 2, "test");
+        await db()`
+            INSERT INTO rate_limits (bucket, window_start, count)
+            VALUES ('channel-wake:all', date_trunc('hour', now()),
+                    ${ANTI_ABUSE_DEFAULTS.channel_wake_global})
+            ON CONFLICT (bucket, window_start) DO UPDATE SET count = EXCLUDED.count`;
+        woken = false;
+      }
+    }
+
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(woken ? 1 : 0);
+    if (rung === 2)
+      expect((await rows(f.job)).at(-1)?.bot_id).toBe(await botId(f.other));
+    expect(
+      await db()`
+        SELECT detail FROM action_log WHERE action = 'channel.job.overdue'
+      `,
+    ).toEqual([{ detail: { number: 1, rung, woken } }]);
+  });
+
   it("commits the overdue rung and action log together without replay duplicates", async () => {
     const f = await fixture();
     await f.claim();
