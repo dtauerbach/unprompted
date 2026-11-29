@@ -405,3 +405,32 @@ test("unfreezing a former holder does not replay its rung 1", () => {
   assert.equal(nextBotRung(unfrozen, records, 11 * minute), null);
   assert.equal(records.size, 1);
 });
+
+test("lead who personally got rung 1 is not the target after handing on the lead", () => {
+  for (const before of [
+    { ...job, holder: "lead" },
+    { ...job, state: "review", reviewer: "lead" },
+  ]) {
+    const records = new Map();
+    const firstAt = 22 * minute;
+    const first = nextBotRung(before, records, firstAt);
+    assert.deepEqual(first, { rung: 1, target: "lead", dueAt: 10 * minute });
+    records.set(first.rung, firstAt);
+
+    // Migration 110 looks up the current channel leader at dispatch.
+    // The obligations here stay with the old lead: claim or review.
+    const after = { ...before, lead: "reviewer" };
+    assert.equal(nextBotRung(after, records, 37 * minute - 1), null);
+    assert.equal(records.size, 1);
+    const second = nextBotRung(after, records, 37 * minute);
+    assert.deepEqual(second, {
+      rung: 2,
+      target: "reviewer",
+      dueAt: 37 * minute,
+    });
+    records.set(second.rung, 37 * minute);
+    assert.equal(nextBotRung(after, records, 37 * minute), null);
+    assert.equal(nextBotRung(before, records, 90 * minute), null);
+    assert.equal(records.size, 2);
+  }
+});
