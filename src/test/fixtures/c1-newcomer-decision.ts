@@ -296,6 +296,10 @@ export function newcomerDecisionWithHandoff(
         )
       : undefined;
   const earlierAuthor = duplicate?.author.replace(/^@/, "");
+  const changeInput = draft.change;
+  const changeMatches = Boolean(
+    changeInput?.trim() && !/[\r\n\u2028\u2029]/.test(changeInput),
+  );
   const blockerInput = draft.blocker;
   const blockerMatches = Boolean(
     blockerInput?.trim() && !/[\r\n\u2028\u2029]/.test(blockerInput),
@@ -306,6 +310,7 @@ export function newcomerDecisionWithHandoff(
     branchCommitKnown &&
     actorMatches &&
     blockerMatches &&
+    changeMatches &&
     prMatches &&
     !duplicate &&
     migrationIssues.length === 0;
@@ -318,6 +323,7 @@ export function newcomerDecisionWithHandoff(
     draftHandoff:
       valid &&
       branchCommitKnown &&
+      changeMatches &&
       !duplicate &&
       (actorMatches || draft["next actor"] === undefined) &&
       (blockerMatches || !blockerInput?.trim())
@@ -337,6 +343,9 @@ export function newcomerDecisionWithHandoff(
         }
       : {}),
     ...(migrationIssues.length ? { migrationIssues } : {}),
+    ...(changeMatches
+      ? {}
+      : { changeIssue: { field: "change", nextActor: "handoff author" } }),
     ...(blockerMatches
       ? {}
       : { blockerIssue: { field: "blocker", nextActor: "handoff author" } }),
