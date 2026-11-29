@@ -272,6 +272,7 @@ test("Review queue lists only the newest handoff and treats green CI without rev
       track: "unclassified",
       supersededHeads: [sha],
       ci: "waiting",
+      ciRunId: "none",
       status: "waiting",
       next: "review lead",
     },
@@ -414,4 +415,19 @@ test("Waits lists only waits over thirty minutes by the intended next actor", ()
     { member: "contributor", handoffId: "42", minutes: 59, status: "open" },
   ]);
   assert.deepEqual(sprintDayRecord([], [], { waitLines }).waits, []);
+});
+
+test("each review PR names only the CI run ID for its newest handed-off SHA", () => {
+  const handoffs = [
+    line("contribution", 7, sha),
+    line("contribution", 7, newer),
+  ];
+  const read = (ciLines) =>
+    sprintDayRecord(handoffs, [], { ciLines }).reviewQueue[0];
+  const exact = ciLine(newer, "success") + " | 701";
+  const older = ciLine(sha, "success") + " | 799";
+  assert.equal(read([exact, older].join("\n")).ciRunId, "701");
+  assert.equal(read(older).ciRunId, "stale");
+  assert.equal(read("").ciRunId, "none");
+  assert.equal(read(ciLine(newer, "failure") + " | 802").ciRunId, "802");
 });

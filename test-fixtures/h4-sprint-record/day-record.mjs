@@ -18,7 +18,7 @@ const knownTracks = new Set(["C1", "S1", "H2", "H4"]);
 function pastedChecks(pasted) {
   const byPr = new Map();
   for (const line of pasted.split(/\r?\n/)) {
-    const [label, repository, number, head, state, ...extra] = line
+    const [label, repository, number, head, state, runId, ...extra] = line
       .split("|")
       .map(field);
     if (
@@ -27,12 +27,13 @@ function pastedChecks(pasted) {
       !repo.test(repository) ||
       !positive.test(number) ||
       !hash.test(head) ||
-      !["success", "failure", "pending"].includes(state)
+      !["success", "failure", "pending"].includes(state) ||
+      (runId !== undefined && !positive.test(runId))
     )
       continue;
     const id = idFor(repository, number);
     if (!byPr.has(id)) byPr.set(id, new Map());
-    byPr.get(id).set(head.toLowerCase(), state);
+    byPr.get(id).set(head.toLowerCase(), { state, runId });
   }
   return byPr;
 }
@@ -252,8 +253,15 @@ export function sprintDayRecord(
     handoffs.push({ ...item, status });
     const reviews = matches.filter((r) => r.head?.toLowerCase() === item.sha);
     const observedChecks = checks.get(item.id);
-    const exactCheck = observedChecks?.get(item.sha);
+    const observed = observedChecks?.get(item.sha);
+    const exactCheck = observed?.state;
+    const olderGreen =
+      !observed &&
+      [...(observedChecks?.values() ?? [])].some(
+        (entry) => entry.state === "success",
+      );
     reviewQueue.push({
+      ciRunId: observed?.runId ?? (olderGreen ? "stale" : "none"),
       ci:
         exactCheck === "success"
           ? "green"
