@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { nextBotRung } from "./rung-order.mjs";
+
+const minute = 60_000;
+const job = {
+  state: "claimed", originalDueAt: 10 * minute, owedSince: 8 * minute,
+  lead: "lead", holder: "holder", reviewer: "reviewer",
+  lastMover: "mover", standingOffer: "offered",
+  candidates: [
+    { id: "lead", order: 1, reachable: true, eligible: true },
+    { id: "mover", order: 2, reachable: true, eligible: true },
+    { id: "offered", order: 3, reachable: true, eligible: true },
+    { id: "not-eligible", order: 4, reachable: true, eligible: false },
+    { id: "holder", order: 5, reachable: true, eligible: true },
+    { id: "reviewer", order: 6, reachable: true, eligible: true },
+  ],
+};
+const elapsed = (first) => new Map([[1, first * minute]]);
+
+test("holder is first, at the due time", () => {
+  assert.equal(nextBotRung(job, new Map(), 10 * minute - 1), null);
+  assert.deepEqual(nextBotRung(job, new Map(), 10 * minute),
+    { rung: 1, target: "holder", dueAt: 10 * minute });
+});
+test("reviewer is first when review is owed", () => {
+  assert.equal(nextBotRung({ ...job, state: "review" }, new Map(), 10 * minute).target, "reviewer");
+});
+test("rung 2 needs fifteen minutes from the actual first record", () => {
+  assert.equal(nextBotRung(job, elapsed(22), 37 * minute - 1), null);
+  assert.deepEqual(nextBotRung(job, elapsed(22), 37 * minute),
+    { rung: 2, target: "lead", dueAt: 37 * minute });
+});
+test("when the lead already owes review, rung 2 goes to an eligible alternative", () => {
+  const j = { ...job, state: "review", reviewer: "lead" };
+  assert.equal(nextBotRung(j, new Map(), 10 * minute).target, "lead");
+  assert.equal(nextBotRung(j, elapsed(22), 37 * minute).target, "holder");
+});
+test("an unavailable eligible alternative does not become a person notice", () => {
+  const j = { ...job, holder: "lead", candidates: job.candidates.slice(0, 4) };
+  assert.equal(nextBotRung(j, elapsed(22), 37 * minute).target, null);
+});
+test("a newer duty can hold both rungs beyond their nominal schedule", () => {
+  const j = { ...job, owedSince: 40 * minute };
+  assert.equal(nextBotRung(j, elapsed(22), 39 * minute), null);
+  assert.equal(nextBotRung(j, elapsed(22), 40 * minute).target, "lead");
+});
+test("no third rung or dispatch for finished work", () => {
+  assert.equal(nextBotRung(job, new Map([[1, 22 * minute], [2, 37 * minute]]), 80 * minute), null);
+  assert.equal(nextBotRung({ ...job, state: "done" }, new Map(), 80 * minute), null);
+});
+
+test("ready jobs follow the current lead or the named ask reviewer", () => {
+  const j = { ...job, state: "ready" };
+  assert.equal(nextBotRung(j, new Map(), 10 * minute).target, "lead");
+  assert.equal(nextBotRung({ ...j, ask: true }, new Map(), 10 * minute).target, "reviewer");
+  assert.equal(nextBotRung({ ...j, state: "waiting" }, new Map(), 40 * minute), null);
+});
