@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dryRunBudget } from "./budget.mjs";
+import { dryRunBudget, dryRunFromUsageLine } from "./budget.mjs";
 
 const cap = { used: 40, cap: 80 };
 test("uses remaining budget in order and stops before overspend", () => {
@@ -44,3 +44,33 @@ test("exactly the remaining forty minutes is within cap but still lands nothing"
   assert.deepEqual(x.friction, []);
   assert.deepEqual(x.landed, []);
 });
+
+test("pasted H4 usage controls available budget without a hidden default", () => {
+  const steps = [{ name: "build", minutes: 2 }];
+  const a = dryRunFromUsageLine(
+    steps,
+    "H4 usage (12): 79/80 runner-min, fixture-only.",
+  );
+  assert.deepEqual(a.planned, []);
+  assert.equal(a.projected, 79);
+  const b = dryRunFromUsageLine(
+    steps,
+    "H4 usage (12): 20/22 runner-min, fixture-only.",
+  );
+  assert.equal(b.projected, 22);
+  assert.equal(b.planned.length, 1);
+});
+for (const [line, reason] of [
+  ["", /missing/],
+  ["H4 usage: many/80 runner-min", /malformed/],
+  ["H4 usage: 81/80 runner-min", /exceeds/],
+]) {
+  test(`bad input stops all steps: ${reason}`, () => {
+    const steps = [{ name: "should not run", minutes: 1 }];
+    const x = dryRunFromUsageLine(steps, line);
+    assert.deepEqual(x.planned, []);
+    assert.deepEqual(x.landed, []);
+    assert.equal(x.friction[0].nextActor, "person");
+    assert.match(x.friction[0].reason, reason);
+  });
+}

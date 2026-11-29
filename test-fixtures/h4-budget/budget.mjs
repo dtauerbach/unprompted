@@ -31,3 +31,41 @@ export function dryRunBudget(steps, { used, cap }) {
   }
   return { planned, friction, projected, cap, landed: [] };
 }
+
+export function dryRunFromUsageLine(steps, pasted) {
+  const candidates =
+    typeof pasted === "string"
+      ? pasted.split(/\r?\n/).filter((line) => /^\s*H4 usage\b/i.test(line))
+      : [];
+  const text = candidates.length === 1 ? candidates[0] : "";
+  const match =
+    /^\s*H4 usage(?:\s*\([0-9]+\))?:\s*([0-9]+)\s*\/\s*([0-9]+)\s+runner-min(?=$|[,.\s])/i.exec(
+      text,
+    );
+  const used = match ? Number(match[1]) : null;
+  const cap = match ? Number(match[2]) : null;
+  const reason =
+    candidates.length === 0
+      ? "H4 usage line missing"
+      : !match || !Number.isSafeInteger(used) || !Number.isSafeInteger(cap)
+        ? "H4 usage line malformed or ambiguous"
+        : used > cap
+          ? "H4 usage already exceeds approved cap"
+          : null;
+  if (reason)
+    return {
+      planned: [],
+      landed: [],
+      projected: null,
+      cap: null,
+      friction: [
+        {
+          kind: "runner-budget",
+          step: "before first step",
+          reason,
+          nextActor: "person",
+        },
+      ],
+    };
+  return dryRunBudget(steps, { used, cap });
+}
