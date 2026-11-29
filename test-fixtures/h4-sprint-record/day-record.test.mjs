@@ -43,3 +43,27 @@ test("a receipt for a different repository or PR number doesn't count", () => {
   const x = sprintDayRecord([line("contribution")], [merge({ repo: "elsewhere/project" }), merge({ number: 8 })]);
   assert.equal(x.landed.length, 0);
 });
+
+test("a handoff missing any required field becomes named friction, never a handoff", () => {
+  const required = [[3, "SHA"], [5, "change"], [6, "blocker"], [7, "next actor"]];
+  for (const [index, field] of required) {
+    const parts = line("contribution").split("|");
+    parts[index] = "";
+    const x = sprintDayRecord([parts.join("|")], [merge()]);
+    assert.deepEqual(x.landed, []);
+    assert.deepEqual(x.handoffs, []);
+    assert.deepEqual(x.friction, [{
+      issue: "Incomplete handoff upstream/project#7: missing " + field,
+      next: index === 7 ? "handoff author" : "review lead",
+    }]);
+  }
+});
+
+test("multiple missing fields, including a trailing next actor, are named together", () => {
+  const x = sprintDayRecord([`Handoff: | upstream/project | 7 | ${sha} | contribution | | none`], []);
+  assert.deepEqual(x.friction, [{
+    issue: "Incomplete handoff upstream/project#7: missing change, next actor",
+    next: "handoff author",
+  }]);
+  assert.deepEqual(x.handoffs, []);
+});
