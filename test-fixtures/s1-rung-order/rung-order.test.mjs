@@ -370,3 +370,20 @@ test("a cancellation or accepted submit before due writes no rung on replay", ()
     assert.equal(records.size, 0);
   }
 });
+
+test("rung 2 writes nothing at +5 or +14, then records its target at +15 and stops", () => {
+  for (const [snapshot, target] of [
+    [job, "lead"],
+    [{ ...job, holder: "lead" }, "holder"],
+  ]) {
+    const records = elapsed(22);
+    for (const after of [5, 14]) {
+      assert.equal(nextBotRung(snapshot, records, (22 + after) * minute), null);
+      assert.equal(records.size, 1);
+    }
+    const row = nextBotRung(snapshot, records, 37 * minute);
+    assert.deepEqual(row, { rung: 2, target, dueAt: 37 * minute });
+    records.set(row.rung, 37 * minute);
+    assert.equal(nextBotRung(snapshot, records, 38 * minute), null);
+  }
+});
