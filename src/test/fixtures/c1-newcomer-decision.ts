@@ -185,16 +185,28 @@ export function newcomerDecisionWithHandoff(
       fullSha.test(branchHead) &&
       sha.toLowerCase() === branchHead.toLowerCase(),
   );
+  const actorInput = draft["next actor"]?.trim();
+  const actor = result.fields["next actor"];
+  // Matches validate.ts HANDLE_RE (optionally written @handle in a handoff).
+  const actorMatches = Boolean(
+    actorInput &&
+      actor &&
+      /^(?:person|none|@?[a-z][a-z0-9_-]{2,29})$/i.test(actorInput) &&
+      actor === actorInput,
+  );
+  const ready = valid && shaMatches && actorMatches;
   const preflight = newcomerDecision(snapshot, checkMigration);
   return {
     ...preflight,
-    next: shaMatches
+    next: ready
       ? preflight.next
       : preflight.next.filter((item) => item.action !== "claim_board_job"),
-    draftHandoff: valid ? line : null,
-    handoffReady: valid && shaMatches,
-    ...(shaMatches
-      ? {}
-      : { handoffIssue: { field: "SHA", nextActor: "contributor" } }),
+    draftHandoff: valid && (actorMatches || !actorInput) ? line : null,
+    handoffReady: ready,
+    ...(!shaMatches
+      ? { handoffIssue: { field: "SHA", nextActor: "contributor" } }
+      : !actorMatches
+        ? { handoffIssue: { field: "next actor", nextActor: "handoff author" } }
+        : {}),
   };
 }
