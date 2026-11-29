@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { copyViolations, reviewedCopy, rung1Notice } from "./copy-guard.mjs";
+import {
+  copyViolations,
+  reviewedCopy,
+  rung1Notice,
+  rung2Notice,
+} from "./copy-guard.mjs";
 
 for (const [kind, copy] of Object.entries(reviewedCopy)) {
   test(`safe wording passes: ${kind}`, () => {
@@ -106,4 +111,28 @@ test("a submitted ask still gets review wording after its asker leaves", () => {
     }),
     [],
   );
+});
+
+test("rung 2 sends identical optional copy to the lead and an alternate", () => {
+  const context = { owner: "owner-example", number: 42 };
+  const lead = rung2Notice({
+    ...context,
+    role: "lead",
+    recipient: "lead-example",
+  });
+  const alternate = rung2Notice({
+    ...context,
+    role: "alternative",
+    recipient: "alternate-example",
+  });
+  assert.equal(lead.recipient, "lead-example");
+  assert.equal(alternate.recipient, "alternate-example");
+  assert.equal(lead.copy, reviewedCopy.rung2);
+  assert.equal(alternate.copy, lead.copy);
+  assert.doesNotMatch(
+    lead.copy,
+    /owner-example|lead-example|alternate-example|42|@[\w.-]+/,
+  );
+  assert.deepEqual(copyViolations("rung2", lead.copy), []);
+  assert.equal(rung2Notice(null), null);
 });

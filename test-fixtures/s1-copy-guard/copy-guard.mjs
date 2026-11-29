@@ -66,3 +66,10 @@ export function rung1Notice(job) {
   }
   return null;
 }
+
+// Both escalation targets receive the same optional invitation.
+export function rung2Notice(target) {
+  return target?.recipient
+    ? { recipient: target.recipient, copy: reviewedCopy.rung2 }
+    : null;
+}
