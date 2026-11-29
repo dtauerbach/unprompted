@@ -10,9 +10,22 @@ type Snapshot = {
   installedBoardActions?: { claim: boolean; submit: boolean };
   githubRead: boolean;
   forkPr?: ActionEvidence;
+  migrationFiles?: string[];
+};
+
+type MigrationCheck = (file: string) => {
+  status: string;
+  nextFree?: number | null;
 };
 
 type Next =
+  | {
+      actor: "contributor";
+      action: "resolve_migration_claim";
+      file: string;
+      status: string;
+      nextFree: number | null;
+    }
   | { actor: "connector_owner"; action: "enable_board_move_tools" }
   | { actor: "contributor_person"; action: "refresh_unprompted_tools" }
   | {
@@ -30,7 +43,10 @@ type Next =
         | "claim_board_job";
     };
 
-export function newcomerDecision(snapshot: Snapshot) {
+export function newcomerDecision(
+  snapshot: Snapshot,
+  checkMigration?: MigrationCheck,
+) {
   const next: Next[] = [];
   let useRoom = false;
 
@@ -72,6 +88,18 @@ export function newcomerDecision(snapshot: Snapshot) {
     );
   } else if (snapshot.forkPr !== "available") {
     next.push({ actor: "contributor", action: "confirm_own_fork_pr_access" });
+  }
+
+  for (const file of snapshot.migrationFiles ?? []) {
+    const result = checkMigration?.(file);
+    if (result?.status === "claimed") continue;
+    next.push({
+      actor: "contributor",
+      action: "resolve_migration_claim",
+      file,
+      status: result?.status ?? "checker unavailable",
+      nextFree: result?.nextFree ?? null,
+    });
   }
 
   if (next.length === 0) {

@@ -132,6 +132,50 @@ describe("C1: newcomer decision before claiming a coding job", () => {
     expect(stale).not.toHaveProperty("handoff");
   });
 
+  it("skips migration checks for branches without new migration files", () => {
+    const check = () => {
+      throw new Error("checker should not run");
+    };
+    const ready = newcomerDecision(
+      {
+        boardRead: true,
+        boardMoves: "available",
+        githubRead: true,
+        forkPr: "available",
+      },
+      check,
+    );
+    expect(ready.next).toEqual([
+      { actor: "contributor", action: "claim_board_job" },
+    ]);
+  });
+
+  it("requires the contributor to resolve a blocked migration before claiming", () => {
+    const file = "db/migrations/101_example.sql";
+    const ready = newcomerDecision(
+      {
+        boardRead: true,
+        boardMoves: "available",
+        githubRead: true,
+        forkPr: "available",
+        migrationFiles: [file],
+      },
+      (found) => {
+        expect(found).toBe(file);
+        return { status: "reserved", nextFree: 117 };
+      },
+    );
+    expect(ready.next).toEqual([
+      {
+        actor: "contributor",
+        action: "resolve_migration_claim",
+        file,
+        status: "reserved",
+        nextFree: 117,
+      },
+    ]);
+  });
+
   it("requires reads even if a fixture reports both actions available", () => {
     expect(
       newcomerDecision({
