@@ -291,9 +291,10 @@ describe("job overdue ladder", () => {
     await expect(f.insertJob(1441, 2)).rejects.toMatchObject({ code: "23514" });
     expect(await f.insertJob(10, 2)).toBeTruthy();
     expect(await f.insertJob(1440, 3)).toBeTruthy();
-    expect(await db()`
+    expect(
+      await db()`
       SELECT number, due_minutes FROM channel_jobs
-      WHERE channel_id = ${f.id} AND number > 1 ORDER BY number`
+      WHERE channel_id = ${f.id} AND number > 1 ORDER BY number`,
     ).toEqual([
       { number: 2, due_minutes: 10 },
       { number: 3, due_minutes: 1440 },
