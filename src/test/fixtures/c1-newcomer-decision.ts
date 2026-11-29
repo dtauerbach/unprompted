@@ -21,6 +21,8 @@ type Snapshot = {
   prReadback?: { number: number; head: string };
   branchCommitShas?: string[];
   roomMemberHandles?: readonly string[];
+  // Previously accepted room handoffs for the same repository, in receipt order.
+  priorHandoffs?: readonly { number: number; sha: string; author: string }[];
   copySeeds?: {
     touchedKeys: string[];
     base: Record<string, string>;
@@ -284,6 +286,16 @@ export function newcomerDecisionWithHandoff(
         prNumbers.length === 1 &&
         prNumbers[0] === String(observedPr.number),
     );
+  const duplicate =
+    observedPr && prMatches && shaMatches && branchCommitKnown
+      ? snapshot.priorHandoffs?.find(
+          (earlier) =>
+            earlier.number === observedPr.number &&
+            fullSha.test(earlier.sha) &&
+            earlier.sha.toLowerCase() === sha.toLowerCase(),
+        )
+      : undefined;
+  const earlierAuthor = duplicate?.author.replace(/^@/, "");
   const blockerInput = draft.blocker;
   const blockerMatches = Boolean(
     blockerInput?.trim() && !/[\r\n\u2028\u2029]/.test(blockerInput),
@@ -295,6 +307,7 @@ export function newcomerDecisionWithHandoff(
     actorMatches &&
     blockerMatches &&
     prMatches &&
+    !duplicate &&
     migrationIssues.length === 0;
   const preflight = newcomerDecision(snapshot, checkMigration);
   return {
@@ -305,11 +318,24 @@ export function newcomerDecisionWithHandoff(
     draftHandoff:
       valid &&
       branchCommitKnown &&
+      !duplicate &&
       (actorMatches || draft["next actor"] === undefined) &&
       (blockerMatches || !blockerInput?.trim())
         ? line
         : null,
     handoffReady: ready,
+    ...(duplicate
+      ? {
+          duplicateHandoff: {
+            number: duplicate.number,
+            shortSha: sha.slice(0, 7).toLowerCase(),
+            earlierAuthor:
+              earlierAuthor && /^[a-z][a-z0-9_-]{2,29}$/.test(earlierAuthor)
+                ? earlierAuthor
+                : null,
+          },
+        }
+      : {}),
     ...(migrationIssues.length ? { migrationIssues } : {}),
     ...(blockerMatches
       ? {}
