@@ -50,6 +50,7 @@ export function sprintDayRecord(
   } = {},
 ) {
   const checks = pastedChecks(ciLines);
+  const endAt = Date.parse(recordEnd);
   const byPr = new Map();
   const seenHandoffs = new Map();
   const byJob = new Map();
@@ -113,6 +114,7 @@ export function sprintDayRecord(
         ignoredLines++;
         continue;
       }
+      if (Number.isFinite(endAt) && Date.parse(handedAt) > endAt) continue;
     }
     if (first !== "Handoff:" || (rest.length > 7 && rest.length !== 10)) {
       ignoredLines++;
@@ -357,6 +359,14 @@ export function sprintDayRecord(
     handoffs,
     reviewQueue,
     noGreenRun,
+    stillBlocked: [...byPr.values()]
+      .filter(({ blocker }) => blocker.toLowerCase() !== "none")
+      .map(({ id, sha, blocker, next }) => ({
+        id,
+        shortSha: sha.slice(0, 7),
+        blocker,
+        next,
+      })),
     waits: reviewWaits(waitLines, recordEnd),
     friction: entries.map(({ issue, next }) => ({ issue, next })),
     frictionByKind: [...groups.values()]

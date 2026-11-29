@@ -481,3 +481,27 @@ test("No green run requires a run id and successful result on the newest head", 
   );
   assert.equal(read(ciLine(newer, "success"))[0].ciRunId, "none");
 });
+
+test("Still blocked uses the newest handoff at record end and clears on a later none", () => {
+  const bad =
+    line("contribution", 7, sha).replace(
+      " | none | ",
+      " | awaiting review | ",
+    ) + " | at:2026-01-01T14:00:00Z";
+  const cleared = line("contribution", 7, newer) + " | at:2026-01-01T14:45:00Z";
+  const notYet = sprintDayRecord([bad, cleared], [], {
+    recordEnd: "2026-01-01T14:30:00Z",
+  });
+  assert.deepEqual(notYet.stillBlocked, [
+    {
+      id: "upstream/project#7",
+      shortSha: sha.slice(0, 7),
+      blocker: "awaiting review",
+      next: "review lead",
+    },
+  ]);
+  const end = sprintDayRecord([bad, cleared, bad], [], {
+    recordEnd: "2026-01-01T15:00:00Z",
+  });
+  assert.deepEqual(end.stillBlocked, []);
+});
