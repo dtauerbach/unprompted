@@ -19,6 +19,7 @@ type Snapshot = {
     previousFile?: string;
   }[];
   prReadback?: { number: number; head: string };
+  branchCommitShas?: string[];
   copySeeds?: {
     touchedKeys: string[];
     base: Record<string, string>;
@@ -219,6 +220,16 @@ export function newcomerDecisionWithHandoff(
       fullSha.test(branchHead) &&
       sha.toLowerCase() === branchHead.toLowerCase(),
   );
+  const branchCommitKnown =
+    !snapshot.branchCommitShas ||
+    Boolean(
+      sha &&
+        fullSha.test(sha) &&
+        snapshot.branchCommitShas.some(
+          (commit) =>
+            fullSha.test(commit) && commit.toLowerCase() === sha.toLowerCase(),
+        ),
+    );
   const actorInput = draft["next actor"]?.trim();
   const actor = result.fields["next actor"];
   // Matches validate.ts HANDLE_RE (optionally written @handle in a handoff).
@@ -274,6 +285,7 @@ export function newcomerDecisionWithHandoff(
   const ready =
     valid &&
     shaMatches &&
+    branchCommitKnown &&
     actorMatches &&
     blockerMatches &&
     prMatches &&
@@ -286,6 +298,7 @@ export function newcomerDecisionWithHandoff(
       : preflight.next.filter((item) => item.action !== "claim_board_job"),
     draftHandoff:
       valid &&
+      branchCommitKnown &&
       (actorMatches || !actorInput) &&
       (blockerMatches || !blockerInput?.trim())
         ? line
@@ -298,10 +311,17 @@ export function newcomerDecisionWithHandoff(
     ...(prMatches
       ? {}
       : { prIssue: { field: "change", nextActor: "handoff author" } }),
-    ...(!shaMatches
-      ? { handoffIssue: { field: "SHA", nextActor: "contributor" } }
-      : !actorMatches
-        ? { handoffIssue: { field: "next actor", nextActor: "handoff author" } }
-        : {}),
+    ...(!branchCommitKnown
+      ? { handoffIssue: { field: "SHA", nextActor: "handoff author" } }
+      : !shaMatches
+        ? { handoffIssue: { field: "SHA", nextActor: "contributor" } }
+        : !actorMatches
+          ? {
+              handoffIssue: {
+                field: "next actor",
+                nextActor: "handoff author",
+              },
+            }
+          : {}),
   };
 }
