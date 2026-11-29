@@ -245,3 +245,15 @@ test("a submitted ask with a frozen asker falls back to the lead exactly once", 
   assert.equal(nextBotRung(ask, records, 10 * minute), null);
   assert.equal(records.size, 1);
 });
+
+test("a lease lapsed before due frees the job for a lead rung 1, without replay", () => {
+  // The observed state after an expired lease is ready, not claimed.
+  const lapsed = { ...job, state: "ready", owedSince: 9 * minute };
+  const records = new Map();
+  assert.equal(nextBotRung(lapsed, records, 10 * minute - 1), null);
+  const first = nextBotRung(lapsed, records, 10 * minute);
+  assert.deepEqual(first, { rung: 1, target: "lead", dueAt: 10 * minute });
+  records.set(first.rung, 10 * minute);
+  assert.equal(nextBotRung(lapsed, records, 10 * minute), null);
+  assert.deepEqual([...records], [[1, 10 * minute]]);
+});
