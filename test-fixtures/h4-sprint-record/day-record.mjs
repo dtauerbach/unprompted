@@ -354,6 +354,9 @@ export function sprintDayRecord(
     group.nextActors.add(next);
     groups.set(key, group);
   }
+  const waits = reviewWaits(waitLines, recordEnd);
+  const memberWaits = waits.filter(({ member }) => member !== "person");
+  const personWaits = waits.filter(({ member }) => member === "person");
   const record = {
     landed,
     handoffs,
@@ -367,7 +370,9 @@ export function sprintDayRecord(
         blocker,
         next,
       })),
-    waits: reviewWaits(waitLines, recordEnd),
+    waits: memberWaits,
+    waitingOnOurPerson: personWaits,
+    waitSummary: { members: memberWaits.length, person: personWaits.length },
     friction: entries.map(({ issue, next }) => ({ issue, next })),
     frictionByKind: [...groups.values()]
       .sort(
@@ -432,6 +437,7 @@ function reviewWaits(pasted, recordEnd) {
       extra.length ||
       !positive.test(id) ||
       !sane(actor) ||
+      actor === "none" ||
       !at?.endsWith("Z")
     )
       continue;

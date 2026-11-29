@@ -505,3 +505,23 @@ test("Still blocked uses the newest handoff at record end and clears on a later 
   });
   assert.deepEqual(end.stillBlocked, []);
 });
+
+test("person waits are separate from member waits and none is never a wait", () => {
+  const waitLines = [
+    "Wait handoff: | 41 | reviewer | 2026-01-01T14:00:00Z",
+    "Wait handoff: | 42 | person | 2026-01-01T14:01:00Z",
+    "Wait handoff: | 43 | none | 2026-01-01T14:02:00Z",
+  ].join("\n");
+  const x = sprintDayRecord([], [], {
+    waitLines,
+    recordEnd: "2026-01-01T15:00:00Z",
+  });
+  assert.deepEqual(
+    x.waits.map(({ handoffId }) => handoffId),
+    ["41"],
+  );
+  assert.deepEqual(x.waitingOnOurPerson, [
+    { member: "person", handoffId: "42", minutes: 59, status: "open" },
+  ]);
+  assert.deepEqual(x.waitSummary, { members: 1, person: 1 });
+});
