@@ -7,6 +7,7 @@ type Snapshot = {
   boardMoves?: ActionEvidence;
   advertisedToolsVersion?: string;
   installedToolsVersion?: string;
+  installedBoardActions?: { claim: boolean; submit: boolean };
   githubRead: boolean;
   forkPr?: ActionEvidence;
 };
@@ -31,6 +32,7 @@ type Next =
 
 export function newcomerDecision(snapshot: Snapshot) {
   const next: Next[] = [];
+  let useRoom = false;
 
   if (!snapshot.boardRead) {
     next.push({ actor: "contributor", action: "establish_board_read" });
@@ -39,6 +41,16 @@ export function newcomerDecision(snapshot: Snapshot) {
     snapshot.advertisedToolsVersion &&
     snapshot.advertisedToolsVersion !== snapshot.installedToolsVersion
   ) {
+    next.push({
+      actor: "contributor_person",
+      action: "refresh_unprompted_tools",
+    });
+  } else if (
+    snapshot.installedBoardActions &&
+    (!snapshot.installedBoardActions.claim ||
+      !snapshot.installedBoardActions.submit)
+  ) {
+    useRoom = true;
     next.push({
       actor: "contributor_person",
       action: "refresh_unprompted_tools",
@@ -69,5 +81,6 @@ export function newcomerDecision(snapshot: Snapshot) {
     scope: "synthetic_fixture",
     next,
     contributionLanded: false,
+    ...(useRoom ? { handoff: "room", claimMade: false } : {}),
   } as const;
 }

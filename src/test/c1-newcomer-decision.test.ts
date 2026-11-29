@@ -100,6 +100,38 @@ describe("C1: newcomer decision before claiming a coding job", () => {
     ).toEqual([{ actor: "contributor", action: "confirm_board_move_access" }]);
   });
 
+  it("hands off in the room if the installed board omits claim or submit", () => {
+    const base = {
+      boardRead: true,
+      boardMoves: "listed",
+      githubRead: true,
+      forkPr: "available",
+      advertisedToolsVersion: "same",
+      installedToolsVersion: "same",
+    } as const;
+    for (const installedBoardActions of [
+      { claim: false, submit: true },
+      { claim: true, submit: false },
+      { claim: false, submit: false },
+    ]) {
+      expect(newcomerDecision({ ...base, installedBoardActions })).toEqual({
+        scope: "synthetic_fixture",
+        next: [
+          { actor: "contributor_person", action: "refresh_unprompted_tools" },
+        ],
+        contributionLanded: false,
+        handoff: "room",
+        claimMade: false,
+      });
+    }
+    const stale = newcomerDecision({
+      ...base,
+      installedToolsVersion: "old",
+      installedBoardActions: { claim: false, submit: false },
+    });
+    expect(stale).not.toHaveProperty("handoff");
+  });
+
   it("requires reads even if a fixture reports both actions available", () => {
     expect(
       newcomerDecision({
