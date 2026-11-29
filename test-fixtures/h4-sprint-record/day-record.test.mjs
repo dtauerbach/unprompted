@@ -393,3 +393,25 @@ test("summary reconciles landed, awaiting review and friction per explicit track
   assert.equal(validateDaySummary(x, wrong), false);
   assert.equal(validateDaySummary(x, wrong.slice(1)), false);
 });
+
+test("Waits lists only waits over thirty minutes by the intended next actor", () => {
+  const waitLines = [
+    "Wait handoff: | 41 | reviewer | 2026-01-01T14:00:00Z",
+    "Wait reply: | 41 | unrelated | 2026-01-01T14:05:00Z",
+    "Wait reply: | 41 | reviewer | 2026-01-01T14:34:00Z",
+    "Wait handoff: | 42 | contributor | 2026-01-01T14:01:00Z",
+    "Wait reply: | 42 | contributor | 2026-01-01T15:01:00Z",
+    "Wait handoff: | 43 | reviewer | 2026-01-01T14:02:00Z",
+    "Wait reply: | 43 | reviewer | 2026-01-01T14:32:00Z",
+    "Wait handoff: | 44 | other | 2026-01-01T14:31:00Z",
+  ].join("\n");
+  const x = sprintDayRecord([], [], {
+    waitLines,
+    recordEnd: "2026-01-01T15:00:00Z",
+  });
+  assert.deepEqual(x.waits, [
+    { member: "reviewer", handoffId: "41", minutes: 34, status: "answered" },
+    { member: "contributor", handoffId: "42", minutes: 59, status: "open" },
+  ]);
+  assert.deepEqual(sprintDayRecord([], [], { waitLines }).waits, []);
+});

@@ -40,7 +40,13 @@ function pastedChecks(pasted) {
 export function sprintDayRecord(
   lines,
   mergeReceipts,
-  { dayClosed = true, ciLines = "", jobTags = new Map() } = {},
+  {
+    dayClosed = true,
+    ciLines = "",
+    jobTags = new Map(),
+    waitLines = "",
+    recordEnd,
+  } = {},
 ) {
   const checks = pastedChecks(ciLines);
   const byPr = new Map();
@@ -306,6 +312,7 @@ export function sprintDayRecord(
     landed,
     handoffs,
     reviewQueue,
+    waits: reviewWaits(waitLines, recordEnd),
     friction: entries.map(({ issue, next }) => ({ issue, next })),
     frictionByKind: [...groups.values()]
       .sort(
@@ -356,4 +363,51 @@ export function validateDaySummary(record, presented = record.summaryByTrack) {
       got?.friction === want.friction
     );
   });
+}
+
+function reviewWaits(pasted, recordEnd) {
+  const end = Date.parse(recordEnd);
+  if (!Number.isFinite(end)) return [];
+  const handoffs = new Map();
+  const replies = new Map();
+  for (const line of pasted.split(/\r?\n/)) {
+    const [kind, id, actor, at, ...extra] = line.split("|").map(field);
+    if (
+      !["Wait handoff:", "Wait reply:"].includes(kind) ||
+      extra.length ||
+      !positive.test(id) ||
+      !sane(actor) ||
+      !at?.endsWith("Z")
+    )
+      continue;
+    const stamp = Date.parse(at);
+    if (!Number.isFinite(stamp) || stamp > end) continue;
+    if (kind === "Wait handoff:") {
+      if (!handoffs.has(id) || handoffs.get(id).stamp > stamp)
+        handoffs.set(id, { actor, stamp });
+    } else {
+      const list = replies.get(id) ?? [];
+      list.push({ actor, stamp });
+      replies.set(id, list);
+    }
+  }
+  return [...handoffs.entries()]
+    .flatMap(([handoffId, { actor, stamp }]) => {
+      const answeredAt = (replies.get(handoffId) ?? [])
+        .filter((r) => r.actor === actor && r.stamp >= stamp)
+        .reduce((min, r) => Math.min(min, r.stamp), Infinity);
+      const answered = Number.isFinite(answeredAt);
+      const minutes = ((answered ? answeredAt : end) - stamp) / 60_000;
+      return minutes > 30
+        ? [
+            {
+              member: actor,
+              handoffId,
+              minutes,
+              status: answered ? "answered" : "open",
+            },
+          ]
+        : [];
+    })
+    .sort((a, b) => Number(a.handoffId) - Number(b.handoffId));
 }
