@@ -11,6 +11,7 @@ type Snapshot = {
   githubRead: boolean;
   forkPr?: ActionEvidence;
   migrationFiles?: string[];
+  mainMigrationNumbers?: number[];
   copySeeds?: {
     touchedKeys: string[];
     base: Record<string, string>;
@@ -194,7 +195,31 @@ export function newcomerDecisionWithHandoff(
       /^(?:person|none|@?[a-z][a-z0-9_-]{2,29})$/i.test(actorInput) &&
       actor === actorInput,
   );
-  const ready = valid && shaMatches && actorMatches;
+  const added = snapshot.migrationFiles ?? [];
+  const declared = new Set(
+    [
+      ...(result.fields.change ?? "").matchAll(
+        /\bmig(?:ration)?\s+(?:#\s*)?([0-9]{3})\b/gi,
+      ),
+    ].map((match) => Number(match[1])),
+  );
+  const migrationIssues = added.flatMap((file) => {
+    const prefix = /^db\/migrations\/([0-9]{3})_[^/]+\.sql$/i.exec(file);
+    const number = prefix ? Number(prefix[1]) : null;
+    const reason =
+      number == null
+        ? "migration filename invalid"
+        : !snapshot.mainMigrationNumbers
+          ? "main migration list unavailable"
+          : snapshot.mainMigrationNumbers.includes(number)
+            ? "number already on main"
+            : !declared.has(number)
+              ? "number does not match handoff change"
+              : null;
+    return reason ? [{ file, reason, nextActor: "contributor" }] : [];
+  });
+  const ready =
+    valid && shaMatches && actorMatches && migrationIssues.length === 0;
   const preflight = newcomerDecision(snapshot, checkMigration);
   return {
     ...preflight,
@@ -203,6 +228,7 @@ export function newcomerDecisionWithHandoff(
       : preflight.next.filter((item) => item.action !== "claim_board_job"),
     draftHandoff: valid && (actorMatches || !actorInput) ? line : null,
     handoffReady: ready,
+    ...(migrationIssues.length ? { migrationIssues } : {}),
     ...(!shaMatches
       ? { handoffIssue: { field: "SHA", nextActor: "contributor" } }
       : !actorMatches
