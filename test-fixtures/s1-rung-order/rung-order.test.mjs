@@ -144,3 +144,42 @@ test("rung 2 resolves the lead at dispatch after the lead changes", () => {
   assert.equal(nextBotRung(changed, records, 80 * minute), null);
   assert.equal(records.size, 2);
 });
+
+test("a former holder frozen before due is not rung 1's target or re-woken", () => {
+  // Main's job_state frees the claim. Migration 100 makes the ready job
+  // owed by the lead; migration 110 still uses rung 1.
+  const frozen = {
+    ...job,
+    state: "ready",
+    candidates: job.candidates.map((c) =>
+      c.id === job.holder ? { ...c, reachable: false } : c,
+    ),
+  };
+  const records = new Map();
+  const first = nextBotRung(frozen, records, 10 * minute);
+  assert.deepEqual(first, { rung: 1, target: "lead", dueAt: 10 * minute });
+  records.set(first.rung, 10 * minute);
+  assert.equal(nextBotRung(frozen, records, 10 * minute), null);
+  assert.equal(records.size, 1);
+});
+
+test("cancelled and accepted work before due never enters the overdue sweep", () => {
+  for (const state of ["canceled", "done"]) {
+    for (const asOf of [9, 10, 40, 40]) {
+      assert.equal(
+        nextBotRung({ ...job, state }, new Map(), asOf * minute),
+        null,
+      );
+    }
+  }
+});
+
+test("after revise main picks the later duty anchor, not the already-past deadline", () => {
+  const changedDuty = { ...job, state: "ready", owedSince: 42 * minute };
+  assert.equal(nextBotRung(changedDuty, new Map(), 42 * minute - 1), null);
+  assert.deepEqual(nextBotRung(changedDuty, new Map(), 42 * minute), {
+    rung: 1,
+    target: "lead",
+    dueAt: 42 * minute,
+  });
+});
