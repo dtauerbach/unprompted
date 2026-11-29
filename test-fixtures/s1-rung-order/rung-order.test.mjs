@@ -257,3 +257,12 @@ test("a lease lapsed before due frees the job for a lead rung 1, without replay"
   assert.equal(nextBotRung(lapsed, records, 10 * minute), null);
   assert.deepEqual([...records], [[1, 10 * minute]]);
 });
+
+test("main excludes a closed group before choosing any overdue rung", () => {
+  const closed = { ...job, groupClosed: true };
+  const records = new Map();
+  for (const now of [9, 10, 25, 25])
+    assert.equal(nextBotRung(closed, records, now * minute), null);
+  assert.equal(records.size, 0);
+});
+test.skip("proposal, not main: record a no-wake rung for a closed group");
