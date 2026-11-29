@@ -31,3 +31,16 @@ export function copyViolations(kind, text, { otherHandles = [] } = {}) {
   }
   return issues;
 }
+
+// Two rung-1 variants only. Recipient is a separate field, never part of copy.
+export function rung1Notice(job) {
+  if (job.state === "claimed" && job.holder) {
+    return { recipient: job.holder, copy: reviewedCopy.rung1Holder };
+  }
+  if (job.state === "review") {
+    const recipient = job.ask && job.askerPresent && !job.askerFrozen
+      ? job.asker : job.lead;
+    return recipient ? { recipient, copy: reviewedCopy.rung1Reviewer } : null;
+  }
+  return null;
+}

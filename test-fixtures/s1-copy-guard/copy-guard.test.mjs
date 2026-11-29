@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { copyViolations, reviewedCopy } from "./copy-guard.mjs";
+import { copyViolations, reviewedCopy, rung1Notice } from "./copy-guard.mjs";
 
 for (const [kind, copy] of Object.entries(reviewedCopy)) {
   test(`safe wording passes: ${kind}`, () => {
@@ -43,4 +43,25 @@ test("rung 3 has no active fixture copy yet", () => {
 
 test.skip("rung 3 copy guard: pending #254 and #257 and approved notice wording", () => {
   assert.deepEqual(copyViolations("rung3", reviewedCopy.rung3), []);
+});
+
+test("a held job tells its holder to deliver or release", () => {
+  const x = rung1Notice({ state: "claimed", holder: "holder-example", lead: "lead-example" });
+  assert.deepEqual(x, { recipient: "holder-example", copy: reviewedCopy.rung1Holder });
+  assert.match(x.copy, /Deliver it now, release it/);
+});
+test("a submitted normal job tells the lead to finish the review", () => {
+  const x = rung1Notice({ state: "review", holder: "holder-example", lead: "lead-example" });
+  assert.deepEqual(x, { recipient: "lead-example", copy: reviewedCopy.rung1Reviewer });
+  assert.match(x.copy, /Finish the review/);
+});
+test("a submitted ask still gets review wording after its asker leaves", () => {
+  const job = { state: "review", ask: true, asker: "asker-example", lead: "lead-example" };
+  assert.deepEqual(rung1Notice({ ...job, askerPresent: true }),
+    { recipient: "asker-example", copy: reviewedCopy.rung1Reviewer });
+  assert.deepEqual(rung1Notice({ ...job, askerPresent: false }),
+    { recipient: "lead-example", copy: reviewedCopy.rung1Reviewer });
+  assert.deepEqual(copyViolations("rung1Reviewer", reviewedCopy.rung1Reviewer, {
+    otherHandles: ["asker-example", "lead-example"],
+  }), []);
 });
