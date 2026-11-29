@@ -245,7 +245,23 @@ export function sprintDayRecord(
   const landed = [];
   const handoffs = [];
   const reviewQueue = [];
+  const noGreenRun = [];
   for (const item of byPr.values()) {
+    const ci = checks.get(item.id);
+    const current = ci?.get(item.sha);
+    if (!(current?.state === "success" && current.runId)) {
+      const stale =
+        !current &&
+        [...(ci?.values() ?? [])].some(
+          (entry) => entry.state === "success" && entry.runId,
+        );
+      noGreenRun.push({
+        id: item.id,
+        sha: item.sha,
+        ciRunId: current?.runId ?? (stale ? "stale" : "none"),
+        ciStatus: current?.state ?? (stale ? "stale" : "waiting"),
+      });
+    }
     const status = conflictedPrs.has(item.id)
       ? "competing handoffs"
       : item.classificationConflict
@@ -340,6 +356,7 @@ export function sprintDayRecord(
     landed,
     handoffs,
     reviewQueue,
+    noGreenRun,
     waits: reviewWaits(waitLines, recordEnd),
     friction: entries.map(({ issue, next }) => ({ issue, next })),
     frictionByKind: [...groups.values()]

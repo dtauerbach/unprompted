@@ -455,3 +455,29 @@ test("same PR and SHA with conflicting change text is one entry and time-only fr
     [],
   );
 });
+
+test("No green run requires a run id and successful result on the newest head", () => {
+  const handoffs = [
+    line("contribution", 7, sha),
+    line("contribution", 7, newer),
+    line("contribution", 8, sha),
+  ];
+  const old = ciLine(sha, "success") + " | 701";
+  const current = ciLine(newer, "success") + " | 702";
+  const read = (ciLines) =>
+    sprintDayRecord(handoffs, [merge({ number: 8 })], { ciLines }).noGreenRun;
+  assert.deepEqual(read(old), [
+    {
+      id: "upstream/project#7",
+      sha: newer,
+      ciRunId: "stale",
+      ciStatus: "stale",
+    },
+    { id: "upstream/project#8", sha, ciRunId: "none", ciStatus: "waiting" },
+  ]);
+  assert.deepEqual(
+    read([current, old].join("\n")).map(({ id }) => id),
+    ["upstream/project#8"],
+  );
+  assert.equal(read(ciLine(newer, "success"))[0].ciRunId, "none");
+});
