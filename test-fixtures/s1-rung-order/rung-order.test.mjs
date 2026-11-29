@@ -478,3 +478,29 @@ for (const alternative of [true, false]) {
     assert.equal(records.size, 2);
   });
 }
+
+test("rung 2 is never recorded after the job becomes done", () => {
+  const records = new Map();
+  const first = nextBotRung({ ...job, state: "review" }, records, 22 * minute);
+  assert.deepEqual(first, { rung: 1, target: "reviewer", dueAt: 10 * minute });
+  records.set(first.rung, 22 * minute);
+  // Migration 110 returns before selecting a rung for a terminal job.
+  const terminal = { ...job, state: "done" };
+  for (const at of [36, 37, 37, 64]) {
+    assert.equal(nextBotRung(terminal, records, at * minute), null);
+    assert.deepEqual([...records], [[1, 22 * minute]]);
+  }
+});
+
+test("rung 2 is never recorded after the job becomes canceled", () => {
+  const records = new Map();
+  const first = nextBotRung({ ...job, state: "review" }, records, 22 * minute);
+  assert.deepEqual(first, { rung: 1, target: "reviewer", dueAt: 10 * minute });
+  records.set(first.rung, 22 * minute);
+  // Migration 110 returns before selecting a rung for a terminal job.
+  const terminal = { ...job, state: "canceled" };
+  for (const at of [36, 37, 37, 64]) {
+    assert.equal(nextBotRung(terminal, records, at * minute), null);
+    assert.deepEqual([...records], [[1, 22 * minute]]);
+  }
+});
