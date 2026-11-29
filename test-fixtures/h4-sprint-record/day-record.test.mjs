@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sprintDayRecord } from "./day-record.mjs";
+import { sprintDayRecord, validateDaySummary } from "./day-record.mjs";
 import { parseHandoffFields } from "./handoff-line.mjs";
 
 const sha = "a".repeat(40);
@@ -269,6 +269,7 @@ test("Review queue lists only the newest handoff and treats green CI without rev
     {
       id: "upstream/project#7",
       sha: newer,
+      track: "unclassified",
       supersededHeads: [sha],
       ci: "waiting",
       status: "waiting",
@@ -363,4 +364,32 @@ test("URL and code-shaped values mark only their fields and are not echoed", () 
     { issue: "Handoff not ready: unsafe change", next: "handoff author" },
   ]);
   assert.ok(!JSON.stringify(y).includes(url));
+});
+
+test("summary reconciles landed, awaiting review and friction per explicit track", () => {
+  const claims = [claimLine("board", 42), claimLine("room", 43)];
+  const lines = [
+    ...claims,
+    tagged("board", 42),
+    line("contribution", 8) + " | job:43 | by:contributor | via:room",
+    "Friction: [job:43] [board-access] blocked | Next: connector owner",
+    "Friction: [review] H4 not tagged | Next: room lead",
+  ];
+  const x = sprintDayRecord(lines, [merge()], {
+    jobTags: new Map([
+      ["42", "C1"],
+      ["43", "S1"],
+    ]),
+  });
+  assert.deepEqual(x.summaryByTrack, [
+    { track: "C1", landed: 1, waiting: 0, friction: 0 },
+    { track: "S1", landed: 0, waiting: 1, friction: 1 },
+    { track: "unclassified", landed: 0, waiting: 0, friction: 1 },
+  ]);
+  assert.equal(validateDaySummary(x), true);
+  const wrong = x.summaryByTrack.map((row) =>
+    row.track === "S1" ? { ...row, waiting: 0 } : row,
+  );
+  assert.equal(validateDaySummary(x, wrong), false);
+  assert.equal(validateDaySummary(x, wrong.slice(1)), false);
 });

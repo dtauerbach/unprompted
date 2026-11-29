@@ -260,6 +260,7 @@ export function sprintDayRecord(
                 : "waiting",
       id: item.id,
       sha: item.sha,
+      track: item.track,
       supersededHeads: item.supersededHeads,
       status: reviews.some((r) => r.review === "approved")
         ? "reviewed"
@@ -301,7 +302,7 @@ export function sprintDayRecord(
     group.nextActors.add(next);
     groups.set(key, group);
   }
-  return {
+  const record = {
     landed,
     handoffs,
     reviewQueue,
@@ -319,4 +320,40 @@ export function sprintDayRecord(
       })),
     ignoredLines,
   };
+  return { ...record, summaryByTrack: summarizeDaySections(record) };
+}
+
+function summarizeDaySections({ landed, reviewQueue, frictionByKind }) {
+  const groups = new Map();
+  const count = (track, field, value = 1) => {
+    const key = knownTracks.has(track) ? track : "unclassified";
+    const row = groups.get(key) ?? {
+      track: key,
+      landed: 0,
+      waiting: 0,
+      friction: 0,
+    };
+    row[field] += value;
+    groups.set(key, row);
+  };
+  for (const row of landed) count(row.track, "landed");
+  for (const row of reviewQueue)
+    if (row.status === "waiting") count(row.track, "waiting");
+  for (const row of frictionByKind) count(row.track, "friction", row.count);
+  return [...groups.values()].sort((a, b) => a.track.localeCompare(b.track));
+}
+
+export function validateDaySummary(record, presented = record.summaryByTrack) {
+  const expected = summarizeDaySections(record);
+  if (!Array.isArray(presented) || presented.length !== expected.length)
+    return false;
+  const byTrack = new Map(presented.map((item) => [item.track, item]));
+  return expected.every((want) => {
+    const got = byTrack.get(want.track);
+    return (
+      got?.landed === want.landed &&
+      got?.waiting === want.waiting &&
+      got?.friction === want.friction
+    );
+  });
 }
