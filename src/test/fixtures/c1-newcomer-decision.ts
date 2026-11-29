@@ -112,3 +112,38 @@ export function newcomerDecision(
     ...(useRoom ? { handoff: "room", claimMade: false } : {}),
   } as const;
 }
+
+type HandoffDraft = Partial<
+  Record<"SHA" | "change" | "blocker" | "next actor", string>
+>;
+type ParseHandoff = (line: string) => {
+  missing: string[];
+  duplicates: string[];
+  unsafe?: string[];
+};
+
+// The fixture caller injects the shared parser from the exact draft it checks.
+// It can run locally against both drafts without requiring either to merge.
+export function newcomerDecisionWithHandoff(
+  snapshot: Snapshot,
+  draft: HandoffDraft,
+  parse: ParseHandoff,
+  checkMigration?: MigrationCheck,
+) {
+  const labels = ["SHA", "change", "blocker", "next actor"] as const;
+  const line = `Handoff: ${labels
+    .map((label) => {
+      const value = draft[label]?.replace(/[|\r\n]+/g, " ").trim() || "none";
+      return `${label}: ${value}`;
+    })
+    .join(" | ")}`;
+  const result = parse(line);
+  const valid =
+    result.missing.length === 0 &&
+    result.duplicates.length === 0 &&
+    !result.unsafe?.length;
+  return {
+    ...newcomerDecision(snapshot, checkMigration),
+    draftHandoff: valid ? line : null,
+  };
+}
