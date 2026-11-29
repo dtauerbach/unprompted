@@ -15,6 +15,7 @@ const snapshot = {
   boardRead: true,
   boardMoves: "listed",
   githubRead: true,
+  roomMemberHandles: ["lead"],
   forkPr: "available",
 };
 

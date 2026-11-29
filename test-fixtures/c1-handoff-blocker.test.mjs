@@ -16,12 +16,18 @@ const snapshot = {
   boardRead: true,
   boardMoves: "available",
   githubRead: true,
+  roomMemberHandles: ["reviewer"],
   forkPr: "available",
 };
 const check = (blocker) =>
   newcomerDecisionWithHandoff(
     snapshot,
-    { SHA: head, change: "docs", blocker, "next actor": "none" },
+    {
+      SHA: head,
+      change: "docs",
+      blocker,
+      "next actor": blocker === "none" ? "none" : "reviewer",
+    },
     parseHandoffFields,
     undefined,
     head,

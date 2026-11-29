@@ -16,6 +16,7 @@ const snapshot = {
   boardRead: true,
   boardMoves: "available",
   githubRead: true,
+  roomMemberHandles: ["example-agent", "example_agent"],
   forkPr: "available",
 };
 const check = (actor) =>

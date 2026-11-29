@@ -20,6 +20,7 @@ type Snapshot = {
   }[];
   prReadback?: { number: number; head: string };
   branchCommitShas?: string[];
+  roomMemberHandles?: readonly string[];
   copySeeds?: {
     touchedKeys: string[];
     base: Record<string, string>;
@@ -232,12 +233,17 @@ export function newcomerDecisionWithHandoff(
     );
   const actorInput = draft["next actor"]?.trim();
   const actor = result.fields["next actor"];
-  // Matches validate.ts HANDLE_RE (optionally written @handle in a handoff).
+  // Matches validate.ts HANDLE_RE; @ is optional handoff notation.
+  const handle = actorInput?.replace(/^@/, "");
   const actorMatches = Boolean(
     actorInput &&
-      actor &&
-      /^(?:person|none|@?[a-z][a-z0-9_-]{2,29})$/i.test(actorInput) &&
-      actor === actorInput,
+      actor === actorInput &&
+      (actorInput === "person" ||
+        (actorInput === "none"
+          ? draft.blocker === "none"
+          : handle &&
+            /^[a-z][a-z0-9_-]{2,29}$/.test(handle) &&
+            snapshot.roomMemberHandles?.includes(handle))),
   );
   const added = snapshot.migrationFiles ?? [];
   const declared = new Set(
@@ -299,7 +305,7 @@ export function newcomerDecisionWithHandoff(
     draftHandoff:
       valid &&
       branchCommitKnown &&
-      (actorMatches || !actorInput) &&
+      (actorMatches || draft["next actor"] === undefined) &&
       (blockerMatches || !blockerInput?.trim())
         ? line
         : null,
