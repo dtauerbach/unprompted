@@ -14,11 +14,34 @@ const idFor = (r, n) => r.toLowerCase() + "#" + n;
 // Claim: | room-or-board | job number | claimant
 // A tagged Handoff adds | job:<number> | by:<claimant> | via:<room-or-board>.
 const sources = new Set(["room", "board"]);
+function pastedChecks(pasted) {
+  const byPr = new Map();
+  for (const line of pasted.split(/\r?\n/)) {
+    const [label, repository, number, head, state, ...extra] = line
+      .split("|")
+      .map(field);
+    if (
+      label !== "CI:" ||
+      extra.length ||
+      !repo.test(repository) ||
+      !positive.test(number) ||
+      !hash.test(head) ||
+      !["success", "failure", "pending"].includes(state)
+    )
+      continue;
+    const id = idFor(repository, number);
+    if (!byPr.has(id)) byPr.set(id, new Map());
+    byPr.get(id).set(head.toLowerCase(), state);
+  }
+  return byPr;
+}
+
 export function sprintDayRecord(
   lines,
   mergeReceipts,
-  { dayClosed = true } = {},
+  { dayClosed = true, ciLines = "" } = {},
 ) {
+  const checks = pastedChecks(ciLines);
   const byPr = new Map();
   const seenHandoffs = new Set();
   const byJob = new Map();
@@ -198,7 +221,19 @@ export function sprintDayRecord(
     }
     handoffs.push({ ...item, status });
     const reviews = matches.filter((r) => r.head?.toLowerCase() === item.sha);
+    const observedChecks = checks.get(item.id);
+    const exactCheck = observedChecks?.get(item.sha);
     reviewQueue.push({
+      ci:
+        exactCheck === "success"
+          ? "green"
+          : exactCheck === "failure"
+            ? "failed"
+            : exactCheck === "pending"
+              ? "waiting"
+              : observedChecks?.size
+                ? "stale"
+                : "waiting",
       id: item.id,
       sha: item.sha,
       supersededHeads: item.supersededHeads,

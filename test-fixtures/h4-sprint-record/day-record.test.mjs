@@ -254,6 +254,7 @@ test("Review queue lists only the newest handoff and treats green CI without rev
       id: "upstream/project#7",
       sha: newer,
       supersededHeads: [sha],
+      ci: "waiting",
       status: "waiting",
       next: "review lead",
     },
@@ -268,4 +269,23 @@ test("only an exact-head approval marks the review done; a verified merge leaves
     "reviewed",
   );
   assert.deepEqual(sprintDayRecord(handoff, [merge()]).reviewQueue, []);
+});
+
+const ciLine = (head, state) =>
+  `CI: | upstream/project | 7 | ${head} | ${state}`;
+test("pasted CI is green only for the newest handed-off head", () => {
+  const handoffs = [
+    line("contribution", 7, sha),
+    line("contribution", 7, newer),
+  ];
+  const rec = (ciLines) =>
+    sprintDayRecord(handoffs, [], { ciLines }).reviewQueue[0];
+  assert.equal(rec(ciLine(sha, "success")).ci, "stale");
+  assert.equal(rec("").ci, "waiting");
+  assert.equal(rec(ciLine(newer, "failure")).ci, "failed");
+  const current = rec(
+    [ciLine(newer, "success"), ciLine(sha, "failure")].join("\n"),
+  );
+  assert.equal(current.ci, "green");
+  assert.equal(current.status, "waiting");
 });
