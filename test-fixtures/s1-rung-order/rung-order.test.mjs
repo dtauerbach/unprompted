@@ -300,3 +300,35 @@ test("a silenced holder still holds; rung 1 records without a wake or replay", (
   assert.equal(nextBotRung(job, records, 10 * minute), null);
   assert.equal(records.size, 1);
 });
+
+test("a ready job uses the new lead at due time after a leadership handoff", () => {
+  const ready = { ...job, state: "ready" };
+  const records = new Map();
+  assert.equal(nextBotRung(ready, records, 10 * minute - 1), null);
+  const transfer = {
+    ...ready,
+    lead: "new-lead",
+    candidates: [
+      ...ready.candidates,
+      { id: "new-lead", order: 7, reachable: true, eligible: true },
+    ],
+  };
+  const first = nextBotRung(transfer, records, 10 * minute);
+  assert.deepEqual(first, { rung: 1, target: "new-lead", dueAt: 10 * minute });
+  records.set(first.rung, 10 * minute);
+  assert.equal(nextBotRung(transfer, records, 10 * minute), null);
+});
+test("a holder who left before due leaves the ready job owed by the lead", () => {
+  // The actual state projection frees a claim on membership departure.
+  const departed = {
+    ...job,
+    state: "ready",
+    owedSince: 9 * minute,
+    candidates: job.candidates.filter((c) => c.id !== job.holder),
+  };
+  const records = new Map();
+  const first = nextBotRung(departed, records, 10 * minute);
+  assert.deepEqual(first, { rung: 1, target: "lead", dueAt: 10 * minute });
+  records.set(first.rung, 10 * minute);
+  assert.equal(nextBotRung(departed, records, 10 * minute), null);
+});
