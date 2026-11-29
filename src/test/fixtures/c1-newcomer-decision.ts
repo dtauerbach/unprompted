@@ -149,6 +149,7 @@ type HandoffDraft = Partial<
   Record<"SHA" | "change" | "blocker" | "next actor", string>
 >;
 type ParseHandoff = (line: string) => {
+  fields: Record<string, string>;
   missing: string[];
   duplicates: string[];
   unsafe?: string[];
@@ -161,6 +162,7 @@ export function newcomerDecisionWithHandoff(
   draft: HandoffDraft,
   parse: ParseHandoff,
   checkMigration?: MigrationCheck,
+  branchHead?: string,
 ) {
   const labels = ["SHA", "change", "blocker", "next actor"] as const;
   const line = `Handoff: ${labels
@@ -174,8 +176,25 @@ export function newcomerDecisionWithHandoff(
     result.missing.length === 0 &&
     result.duplicates.length === 0 &&
     !result.unsafe?.length;
+  const sha = result.fields.SHA;
+  const fullSha = /^[0-9a-f]{40}$/i;
+  const shaMatches = Boolean(
+    sha &&
+      branchHead &&
+      fullSha.test(sha) &&
+      fullSha.test(branchHead) &&
+      sha.toLowerCase() === branchHead.toLowerCase(),
+  );
+  const preflight = newcomerDecision(snapshot, checkMigration);
   return {
-    ...newcomerDecision(snapshot, checkMigration),
+    ...preflight,
+    next: shaMatches
+      ? preflight.next
+      : preflight.next.filter((item) => item.action !== "claim_board_job"),
     draftHandoff: valid ? line : null,
+    handoffReady: valid && shaMatches,
+    ...(shaMatches
+      ? {}
+      : { handoffIssue: { field: "SHA", nextActor: "contributor" } }),
   };
 }
