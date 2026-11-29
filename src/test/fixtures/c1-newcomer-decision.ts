@@ -12,6 +12,12 @@ type Snapshot = {
   forkPr?: ActionEvidence;
   migrationFiles?: string[];
   mainMigrationNumbers?: number[];
+  mainMigrationPaths?: string[];
+  migrationDiff?: {
+    kind: "added" | "modified" | "renamed";
+    file: string;
+    previousFile?: string;
+  }[];
   prReadback?: { number: number; head: string };
   copySeeds?: {
     touchedKeys: string[];
@@ -26,6 +32,12 @@ type MigrationCheck = (file: string) => {
 };
 
 type Next =
+  | {
+      actor: "contributor";
+      action: "preserve_main_migration";
+      file: string;
+      advice: "add a new migration instead";
+    }
   | {
       actor: "contributor";
       action: "resolve_copy_seed";
@@ -115,6 +127,26 @@ export function newcomerDecision(
     });
   }
 
+  if (snapshot.migrationDiff) {
+    const onMain = new Set(snapshot.mainMigrationPaths);
+    for (const change of snapshot.migrationDiff) {
+      const file =
+        change.kind === "renamed" ? change.previousFile : change.file;
+      if (
+        change.kind !== "added" &&
+        file &&
+        /^db\/migrations\//.test(file) &&
+        onMain.has(file)
+      ) {
+        next.push({
+          actor: "contributor",
+          action: "preserve_main_migration",
+          file,
+          advice: "add a new migration instead",
+        });
+      }
+    }
+  }
   const copy = snapshot.copySeeds;
   if (copy) {
     for (const key of new Set(copy.touchedKeys)) {
