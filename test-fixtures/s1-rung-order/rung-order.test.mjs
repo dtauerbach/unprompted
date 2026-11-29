@@ -266,3 +266,21 @@ test("main excludes a closed group before choosing any overdue rung", () => {
   assert.equal(records.size, 0);
 });
 test.skip("proposal, not main: record a no-wake rung for a closed group");
+
+test("a ready job still owes the lead when all eligible takers are frozen", () => {
+  const ready = {
+    ...job,
+    state: "ready",
+    candidates: [
+      { id: "lead", order: 1, reachable: true, eligible: false },
+      { id: "frozen-first", order: 2, reachable: false, eligible: true },
+      { id: "frozen-second", order: 3, reachable: false, eligible: true },
+    ],
+  };
+  const records = new Map();
+  const row = nextBotRung(ready, records, 10 * minute);
+  assert.deepEqual(row, { rung: 1, target: "lead", dueAt: 10 * minute });
+  records.set(row.rung, 10 * minute);
+  assert.equal(nextBotRung(ready, records, 10 * minute), null);
+  assert.deepEqual([...records], [[1, 10 * minute]]);
+});
