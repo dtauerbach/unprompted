@@ -528,7 +528,9 @@ describe("job overdue ladder", () => {
       SELECT id, number, due_minutes
       FROM channel_jobs WHERE channel_id = ${f.id} AND number IN (2, 3)
       ORDER BY number`;
-    expect(posted.map(({ number, due_minutes }) => [number, due_minutes])).toEqual([
+    expect(
+      posted.map(({ number, due_minutes }) => [number, due_minutes]),
+    ).toEqual([
       [2, null],
       [3, null],
     ]);
@@ -546,9 +548,11 @@ describe("job overdue ladder", () => {
         WHERE id IN (${untimed}, ${timed})`;
       await tx`ALTER TABLE channel_jobs ENABLE TRIGGER channel_jobs_append_only`;
     });
-    expect(await db()`
+    expect(
+      await db()`
       SELECT job_id, rung FROM job_overdue_due(clock_timestamp(), ${f.id})
-    `).toEqual([{ job_id: timed, rung: 1 }]);
+    `,
+    ).toEqual([{ job_id: timed, rung: 1 }]);
     expect(await make(untimed, 1)).toEqual([]);
     expect(await make(timed, 1)).toEqual([
       { rung: 1, bot_id: await botId(f.leader), woken: true },
