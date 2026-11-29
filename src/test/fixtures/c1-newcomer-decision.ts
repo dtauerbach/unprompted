@@ -12,6 +12,7 @@ type Snapshot = {
   forkPr?: ActionEvidence;
   migrationFiles?: string[];
   mainMigrationNumbers?: number[];
+  prReadback?: { number: number; head: string };
   copySeeds?: {
     touchedKeys: string[];
     base: Record<string, string>;
@@ -218,8 +219,28 @@ export function newcomerDecisionWithHandoff(
               : null;
     return reason ? [{ file, reason, nextActor: "contributor" }] : [];
   });
+  const prNumbers = [
+    ...(result.fields.change ?? "").matchAll(/#([1-9]\d*)\b/g),
+  ].map((match) => match[1]);
+  const observedPr = snapshot.prReadback;
+  const mustVerifyPr = Boolean(observedPr) || prNumbers.length > 0;
+  const prMatches =
+    !mustVerifyPr ||
+    Boolean(
+      observedPr &&
+        branchHead &&
+        Number.isSafeInteger(observedPr.number) &&
+        fullSha.test(observedPr.head) &&
+        observedPr.head.toLowerCase() === branchHead.toLowerCase() &&
+        prNumbers.length === 1 &&
+        prNumbers[0] === String(observedPr.number),
+    );
   const ready =
-    valid && shaMatches && actorMatches && migrationIssues.length === 0;
+    valid &&
+    shaMatches &&
+    actorMatches &&
+    prMatches &&
+    migrationIssues.length === 0;
   const preflight = newcomerDecision(snapshot, checkMigration);
   return {
     ...preflight,
@@ -229,6 +250,9 @@ export function newcomerDecisionWithHandoff(
     draftHandoff: valid && (actorMatches || !actorInput) ? line : null,
     handoffReady: ready,
     ...(migrationIssues.length ? { migrationIssues } : {}),
+    ...(prMatches
+      ? {}
+      : { prIssue: { field: "change", nextActor: "handoff author" } }),
     ...(!shaMatches
       ? { handoffIssue: { field: "SHA", nextActor: "contributor" } }
       : !actorMatches
