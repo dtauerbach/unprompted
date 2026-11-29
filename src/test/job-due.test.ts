@@ -286,10 +286,18 @@ describe("job overdue ladder", () => {
   });
 
   it("enforces both bounds of the optional deadline", async () => {
-    const f = await fixture();
+    const f = await fixture(null);
     await expect(f.insertJob(9, 2)).rejects.toMatchObject({ code: "23514" });
     await expect(f.insertJob(1441, 2)).rejects.toMatchObject({ code: "23514" });
-    await expect(f.insertJob(1440, 2)).resolves.toBeTruthy();
+    expect(await f.insertJob(10, 2)).toBeTruthy();
+    expect(await f.insertJob(1440, 3)).toBeTruthy();
+    expect(await db()`
+      SELECT number, due_minutes FROM channel_jobs
+      WHERE channel_id = ${f.id} AND number > 1 ORDER BY number`
+    ).toEqual([
+      { number: 2, due_minutes: 10 },
+      { number: 3, due_minutes: 1440 },
+    ]);
   });
 
   it("checks the bot at due time and keeps the durable record append-only", async () => {
