@@ -15,11 +15,15 @@ export function nextBotRung(job, records, asOf) {
   );
   if (asOf < dueAt) return null;
   const live = (id) => job.candidates.some((c) => c.id === id && c.reachable);
+  const reviewer =
+    job.ask && (job.askerPresent === false || job.askerFrozen)
+      ? job.lead
+      : job.reviewer;
   const owes =
     job.state === "claimed"
       ? job.holder
       : job.state === "review" || job.ask
-        ? job.reviewer
+        ? reviewer
         : job.lead;
   let target = null;
   if (rung === 1) {
