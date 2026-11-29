@@ -42,7 +42,7 @@ test("preserves exact SHA and one-line structure", () => {
     {
       SHA: sha,
       change: "docs|fixture",
-      blocker: "awaiting\nreview",
+      blocker: "awaiting review",
       "next actor": "lead",
     },
     parseHandoffFields,

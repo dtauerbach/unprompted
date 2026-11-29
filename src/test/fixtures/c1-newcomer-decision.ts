@@ -267,10 +267,15 @@ export function newcomerDecisionWithHandoff(
         prNumbers.length === 1 &&
         prNumbers[0] === String(observedPr.number),
     );
+  const blockerInput = draft.blocker;
+  const blockerMatches = Boolean(
+    blockerInput?.trim() && !/[\r\n\u2028\u2029]/.test(blockerInput),
+  );
   const ready =
     valid &&
     shaMatches &&
     actorMatches &&
+    blockerMatches &&
     prMatches &&
     migrationIssues.length === 0;
   const preflight = newcomerDecision(snapshot, checkMigration);
@@ -279,9 +284,17 @@ export function newcomerDecisionWithHandoff(
     next: ready
       ? preflight.next
       : preflight.next.filter((item) => item.action !== "claim_board_job"),
-    draftHandoff: valid && (actorMatches || !actorInput) ? line : null,
+    draftHandoff:
+      valid &&
+      (actorMatches || !actorInput) &&
+      (blockerMatches || !blockerInput?.trim())
+        ? line
+        : null,
     handoffReady: ready,
     ...(migrationIssues.length ? { migrationIssues } : {}),
+    ...(blockerMatches
+      ? {}
+      : { blockerIssue: { field: "blocker", nextActor: "handoff author" } }),
     ...(prMatches
       ? {}
       : { prIssue: { field: "change", nextActor: "handoff author" } }),
