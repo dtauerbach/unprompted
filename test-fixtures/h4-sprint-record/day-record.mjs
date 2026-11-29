@@ -10,6 +10,11 @@ const field = (s) => s.trim();
 const sane = (s) => typeof s === "string" && s.length > 0 && s.length <= 240;
 const blockerKind = /^(?:[a-z][a-z0-9-]{0,31})$/;
 const idFor = (r, n) => r.toLowerCase() + "#" + n;
+const memberHandle = (s) => {
+  if (typeof s !== "string") return null;
+  const handle = s.trim().replace(/^@/, "");
+  return /^[a-z][a-z0-9_-]{2,29}$/.test(handle) ? handle : null;
+};
 
 // Claim: | room-or-board | job number | claimant
 // A tagged Handoff adds | job:<number> | by:<claimant> | via:<room-or-board>.
@@ -66,11 +71,17 @@ export function sprintDayRecord(
     waitLines = "",
     recordEnd,
     leaderActor = "room lead",
+    roomMemberHandles = [],
   } = {},
 ) {
   const checks = pastedChecks(ciLines);
   const endAt = Date.parse(recordEnd);
   const byPr = new Map();
+  const memberStats = new Map(
+    [...new Set(roomMemberHandles.map(memberHandle).filter(Boolean))].map(
+      (handle) => [handle, { heads: new Set(), prs: new Set(), latest: null }],
+    ),
+  );
   const seenHandoffs = new Map();
   const byJob = new Map();
   const handoffHistory = new Map();
@@ -154,6 +165,7 @@ export function sprintDayRecord(
     ] = rest;
     let claim;
     let sprintJob;
+    let handoffAuthor;
     if (rest.length === 10) {
       const job = /^job:([1-9]\d*)$/.exec(jobTag)?.[1];
       const claimant = /^by:(.+)$/.exec(actorTag)?.[1]?.trim();
@@ -164,6 +176,7 @@ export function sprintDayRecord(
       }
       claim = claimKey(job, claimant);
       sprintJob = job;
+      handoffAuthor = memberHandle(claimant);
     }
     const { fields, missing, unsafe } = parseHandoffFields([
       shaInput,
@@ -209,6 +222,16 @@ export function sprintDayRecord(
       byJob.set(sprintJob, handoffs);
     }
     const head = sha.toLowerCase();
+    const member = memberStats.get(handoffAuthor);
+    if (member) {
+      member.heads.add(JSON.stringify([id, head]));
+      member.prs.add(id);
+      if (handedAt) {
+        const at = Date.parse(handedAt);
+        member.latest =
+          member.latest === null ? at : Math.max(member.latest, at);
+      }
+    }
     const key = JSON.stringify([id, head, scope]);
     const prior = seenHandoffs.get(key);
     if (prior) {
@@ -427,6 +450,16 @@ export function sprintDayRecord(
     noGreenRun,
     redOutsideChange,
     awaitingReview,
+    byMember: [...memberStats].map(([member, { heads, prs, latest }]) => ({
+      member,
+      handoffs: heads.size,
+      prsTouched: prs.size,
+      minutesSinceLatest:
+        latest === null || !Number.isFinite(endAt)
+          ? null
+          : Math.floor((endAt - latest) / 60_000),
+      status: heads.size ? "handoff" : "no handoff",
+    })),
     stillBlocked: [...byPr.values()]
       .filter(({ blocker }) => blocker.toLowerCase() !== "none")
       .map(({ id, sha, blocker, next }) => ({

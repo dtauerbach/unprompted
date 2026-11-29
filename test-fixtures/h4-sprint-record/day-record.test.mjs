@@ -593,3 +593,53 @@ test("Awaiting review counts all distinct handoffs and elapsed time since the fi
     [],
   );
 });
+
+test("By member retains the full roster, deduplicates heads, and uses observed UTC timestamps", () => {
+  const tagged = (member, number, head, at, via = "room") =>
+    line("contribution", number, head) +
+    ` | job:42 | by:${member} | via:${via}` +
+    (at ? ` | at:${at}` : "");
+  const early = tagged("builder", 7, sha, "2026-01-01T14:00:00Z");
+  const input = [
+    early,
+    early.replace("via:room", "via:board"),
+    tagged("@builder", 7, newer, "2026-01-01T14:20:00Z"),
+    tagged("builder", 8, sha),
+    tagged("reviewer", 8, sha),
+    tagged("quiet", 9, sha, "2026-01-01T15:01:00Z"),
+    tagged("outside", 10, newer, "2026-01-01T14:45:00Z"),
+    line("contribution", 11),
+  ];
+  const opts = {
+    roomMemberHandles: ["builder", "quiet", "@reviewer", "builder"],
+    recordEnd: "2026-01-01T15:00:00Z",
+  };
+  assert.deepEqual(sprintDayRecord(input, [], opts).byMember, [
+    {
+      member: "builder",
+      handoffs: 3,
+      prsTouched: 2,
+      minutesSinceLatest: 40,
+      status: "handoff",
+    },
+    {
+      member: "quiet",
+      handoffs: 0,
+      prsTouched: 0,
+      minutesSinceLatest: null,
+      status: "no handoff",
+    },
+    {
+      member: "reviewer",
+      handoffs: 1,
+      prsTouched: 1,
+      minutesSinceLatest: null,
+      status: "handoff",
+    },
+  ]);
+  assert.equal(
+    sprintDayRecord([early], [], { ...opts, recordEnd: undefined }).byMember[0]
+      .minutesSinceLatest,
+    null,
+  );
+});
