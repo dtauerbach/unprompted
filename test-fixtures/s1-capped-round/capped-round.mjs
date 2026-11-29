@@ -4,7 +4,9 @@ export function cappedRound({ due, recorded, available, allowWake }) {
   const wakes = [];
   let capacity = available;
   // No-wake rows go first. Only the two bot rungs are dispatched here.
-  for (const row of [...due].sort((a, b) => Number(a.target !== null) - Number(b.target !== null))) {
+  for (const row of [...due].sort(
+    (a, b) => Number(a.target !== null) - Number(b.target !== null),
+  )) {
     if (![1, 2].includes(row.rung)) continue;
     const id = JSON.stringify([row.job, row.rung]);
     if (rows.has(id)) continue;
