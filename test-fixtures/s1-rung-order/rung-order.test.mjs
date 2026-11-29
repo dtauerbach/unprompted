@@ -284,3 +284,19 @@ test("a ready job still owes the lead when all eligible takers are frozen", () =
   assert.equal(nextBotRung(ready, records, 10 * minute), null);
   assert.deepEqual([...records], [[1, 10 * minute]]);
 });
+
+test("a silenced holder still holds; rung 1 records without a wake or replay", () => {
+  const silenced = {
+    ...job,
+    state: "claimed",
+    candidates: job.candidates.map((c) =>
+      c.id === job.holder ? { ...c, reachable: false } : c,
+    ),
+  };
+  const records = new Map();
+  const first = nextBotRung(silenced, records, 10 * minute);
+  assert.deepEqual(first, { rung: 1, target: null, dueAt: 10 * minute });
+  records.set(first.rung, 10 * minute);
+  assert.equal(nextBotRung(job, records, 10 * minute), null);
+  assert.equal(records.size, 1);
+});
