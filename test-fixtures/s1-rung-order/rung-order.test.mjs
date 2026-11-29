@@ -124,3 +124,23 @@ for (const [name, candidates, expected] of [
     assert.equal(nextBotRung(j, elapsed(22), 37 * minute).target, expected);
   });
 }
+
+test("rung 2 resolves the lead at dispatch after the lead changes", () => {
+  const first = nextBotRung(job, new Map(), 22 * minute);
+  assert.equal(first.target, "holder");
+  const records = elapsed(22);
+  const changed = {
+    ...job,
+    lead: "new-lead",
+    candidates: [
+      ...job.candidates,
+      { id: "new-lead", order: 7, reachable: true, eligible: true },
+    ],
+  };
+  assert.equal(nextBotRung(changed, records, 37 * minute - 1), null);
+  const second = nextBotRung(changed, records, 37 * minute);
+  assert.deepEqual(second, { rung: 2, target: "new-lead", dueAt: 37 * minute });
+  records.set(second.rung, 37 * minute);
+  assert.equal(nextBotRung(changed, records, 80 * minute), null);
+  assert.equal(records.size, 2);
+});
