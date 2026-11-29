@@ -11,6 +11,11 @@ type Snapshot = {
   githubRead: boolean;
   forkPr?: ActionEvidence;
   migrationFiles?: string[];
+  copySeeds?: {
+    touchedKeys: string[];
+    base: Record<string, string>;
+    head: Record<string, string>;
+  };
 };
 
 type MigrationCheck = (file: string) => {
@@ -19,6 +24,12 @@ type MigrationCheck = (file: string) => {
 };
 
 type Next =
+  | {
+      actor: "contributor";
+      action: "resolve_copy_seed";
+      key: string;
+      advice: string;
+    }
   | {
       actor: "contributor";
       action: "resolve_migration_claim";
@@ -100,6 +111,27 @@ export function newcomerDecision(
       status: result?.status ?? "checker unavailable",
       nextFree: result?.nextFree ?? null,
     });
+  }
+
+  const copy = snapshot.copySeeds;
+  if (copy) {
+    for (const key of new Set(copy.touchedKeys)) {
+      const inBase = Object.hasOwn(copy.base, key);
+      const inHead = Object.hasOwn(copy.head, key);
+      const advice =
+        inBase && inHead && copy.head[key] !== copy.base[key]
+          ? "add a new key"
+          : !inBase && !inHead
+            ? "run npm run copy-lock"
+            : null;
+      if (advice)
+        next.push({
+          actor: "contributor",
+          action: "resolve_copy_seed",
+          key,
+          advice,
+        });
+    }
   }
 
   if (next.length === 0) {
