@@ -434,3 +434,47 @@ test("lead who personally got rung 1 is not the target after handing on the lead
     assert.equal(records.size, 2);
   }
 });
+
+for (const alternative of [true, false]) {
+  test(`rung 2 excludes a frozen lead after rung 1 (${alternative ? "eligible alternate" : "no alternate"})`, () => {
+    // A different, live member posted this job. Migration 110 skips frozen
+    // posters entirely. Freezing the holder frees this claim; the job now
+    // owes its current lead, so dispatch takes the eligible alternate path.
+    const before = { ...job, holder: "lead" };
+    const records = new Map();
+    const firstAt = 22 * minute;
+    const first = nextBotRung(before, records, firstAt);
+    assert.deepEqual(first, { rung: 1, target: "lead", dueAt: 10 * minute });
+    records.set(first.rung, firstAt);
+    const after = {
+      ...before,
+      state: "ready",
+      owedSince: 25 * minute,
+      candidates: before.candidates.map((c) => ({
+        ...c,
+        reachable: c.id !== "lead",
+        eligible:
+          ["mover", "offered"].includes(c.id) ||
+          (alternative && c.id === "reviewer"),
+      })),
+    };
+    assert.equal(nextBotRung(after, records, 37 * minute - 1), null);
+    const second = nextBotRung(after, records, 37 * minute);
+    assert.deepEqual(second, {
+      rung: 2,
+      target: alternative ? "reviewer" : null,
+      dueAt: 37 * minute,
+    });
+    records.set(second.rung, 37 * minute);
+    assert.equal(nextBotRung(after, records, 38 * minute), null);
+    assert.equal(
+      nextBotRung(
+        { ...after, candidates: before.candidates },
+        records,
+        45 * minute,
+      ),
+      null,
+    );
+    assert.equal(records.size, 2);
+  });
+}
