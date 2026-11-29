@@ -15,12 +15,23 @@ const idFor = (r, n) => r.toLowerCase() + "#" + n;
 // A tagged Handoff adds | job:<number> | by:<claimant> | via:<room-or-board>.
 const sources = new Set(["room", "board"]);
 const knownTracks = new Set(["C1", "S1", "H2", "H4"]);
+const insideRepo = (file) =>
+  typeof file === "string" &&
+  /^[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*$/i.test(file) &&
+  !file.split("/").some((part) => part === "." || part === "..");
 function pastedChecks(pasted) {
   const byPr = new Map();
   for (const line of pasted.split(/\r?\n/)) {
-    const [label, repository, number, head, state, runId, ...extra] = line
-      .split("|")
-      .map(field);
+    const [
+      label,
+      repository,
+      number,
+      head,
+      state,
+      runId,
+      failureTag,
+      ...extra
+    ] = line.split("|").map(field);
     if (
       label !== "CI:" ||
       extra.length ||
@@ -33,7 +44,13 @@ function pastedChecks(pasted) {
       continue;
     const id = idFor(repository, number);
     if (!byPr.has(id)) byPr.set(id, new Map());
-    byPr.get(id).set(head.toLowerCase(), { state, runId });
+    const fails = failureTag?.startsWith("files:")
+      ? failureTag.slice(6).split(",").map(field)
+      : [];
+    const failingFiles = fails.every(insideRepo)
+      ? [...new Set(fails)].sort()
+      : [];
+    byPr.get(id).set(head.toLowerCase(), { state, runId, failingFiles });
   }
   return byPr;
 }
@@ -45,6 +62,7 @@ export function sprintDayRecord(
     dayClosed = true,
     ciLines = "",
     jobTags = new Map(),
+    changedFilesByHead = new Map(),
     waitLines = "",
     recordEnd,
   } = {},
@@ -248,9 +266,26 @@ export function sprintDayRecord(
   const handoffs = [];
   const reviewQueue = [];
   const noGreenRun = [];
+  const redOutsideChange = [];
   for (const item of byPr.values()) {
     const ci = checks.get(item.id);
     const current = ci?.get(item.sha);
+    const changed = changedFilesByHead.get(`${item.id}@${item.sha}`);
+    if (
+      current?.state === "failure" &&
+      current.runId &&
+      current.failingFiles.length &&
+      Array.isArray(changed) &&
+      changed.every(insideRepo) &&
+      current.failingFiles.every((file) => !changed.includes(file))
+    ) {
+      redOutsideChange.push({
+        id: item.id,
+        shortSha: item.sha.slice(0, 7),
+        runId: current.runId,
+        failingFiles: current.failingFiles,
+      });
+    }
     if (!(current?.state === "success" && current.runId)) {
       const stale =
         !current &&
@@ -362,6 +397,7 @@ export function sprintDayRecord(
     handoffs,
     reviewQueue,
     noGreenRun,
+    redOutsideChange,
     stillBlocked: [...byPr.values()]
       .filter(({ blocker }) => blocker.toLowerCase() !== "none")
       .map(({ id, sha, blocker, next }) => ({

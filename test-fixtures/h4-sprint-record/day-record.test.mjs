@@ -525,3 +525,35 @@ test("person waits are separate from member waits and none is never a wait", () 
   ]);
   assert.deepEqual(x.waitSummary, { members: 1, person: 1 });
 });
+
+test("an exact red run outside changed files stays red, not green", () => {
+  const handoffs = [
+    line("contribution", 7, sha),
+    line("contribution", 7, newer),
+  ];
+  const outside =
+    ciLine(newer, "failure") + " | 702 | files: src/test/other.test.ts";
+  const older = ciLine(sha, "success") + " | 701";
+  const changedFilesByHead = new Map([
+    [`upstream/project#7@${newer}`, ["src/test/new.test.ts"]],
+  ]);
+  const read = (ciLines, changed = changedFilesByHead) =>
+    sprintDayRecord(handoffs, [], { ciLines, changedFilesByHead: changed });
+  const x = read([outside, older].join("\n"));
+  assert.deepEqual(x.redOutsideChange, [
+    {
+      id: "upstream/project#7",
+      shortSha: newer.slice(0, 7),
+      runId: "702",
+      failingFiles: ["src/test/other.test.ts"],
+    },
+  ]);
+  assert.equal(x.noGreenRun[0].ciRunId, "702");
+  assert.equal(x.noGreenRun[0].ciStatus, "failure");
+  assert.equal(x.reviewQueue[0].ci, "failed");
+  assert.deepEqual(read(outside, new Map()).redOutsideChange, []);
+  assert.deepEqual(
+    read(outside + ",src/test/new.test.ts").redOutsideChange,
+    [],
+  );
+});
