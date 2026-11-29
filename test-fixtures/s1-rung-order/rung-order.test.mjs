@@ -387,3 +387,21 @@ test("rung 2 writes nothing at +5 or +14, then records its target at +15 and sto
     assert.equal(nextBotRung(snapshot, records, 38 * minute), null);
   }
 });
+
+test("unfreezing a former holder does not replay its rung 1", () => {
+  const frozen = {
+    ...job,
+    state: "ready",
+    owedSince: 9 * minute,
+    candidates: job.candidates.map((c) =>
+      c.id === job.holder ? { ...c, reachable: false } : c,
+    ),
+  };
+  const records = new Map();
+  const row = nextBotRung(frozen, records, 10 * minute);
+  assert.deepEqual(row, { rung: 1, target: "lead", dueAt: 10 * minute });
+  records.set(row.rung, 10 * minute);
+  const unfrozen = { ...frozen, candidates: job.candidates };
+  assert.equal(nextBotRung(unfrozen, records, 11 * minute), null);
+  assert.equal(records.size, 1);
+});
