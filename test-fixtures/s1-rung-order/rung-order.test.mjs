@@ -226,3 +226,22 @@ test("an ask with a departed asker falls back to the current lead at rung 1", ()
   assert.equal(nextBotRung(ask, records, 10 * minute), null);
   assert.equal(records.size, 1);
 });
+
+test("a submitted ask with a frozen asker falls back to the lead exactly once", () => {
+  const ask = {
+    ...job,
+    state: "review",
+    ask: true,
+    askerPresent: true,
+    askerFrozen: true,
+    candidates: job.candidates.map((b) =>
+      b.id === job.reviewer ? { ...b, reachable: false } : b,
+    ),
+  };
+  const records = new Map();
+  const first = nextBotRung(ask, records, 10 * minute);
+  assert.deepEqual(first, { rung: 1, target: "lead", dueAt: 10 * minute });
+  records.set(first.rung, 10 * minute);
+  assert.equal(nextBotRung(ask, records, 10 * minute), null);
+  assert.equal(records.size, 1);
+});
