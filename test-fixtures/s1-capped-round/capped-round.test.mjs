@@ -21,7 +21,8 @@ test("at cap an eligible no-wake rung is recorded just once without spending", (
 
 test("a rung with a reachable target waits at cap and wakes once next round", () => {
   const capped = round([pending, skip, person]);
-  assert.equal(capped.rows.size, 1);
+  assert.deepEqual([...capped.rows.values()], [{ ...skip, woken: false }]);
+  assert.equal(capped.used, 0);
   assert.deepEqual(capped.wakes, []);
   const next = round([pending, person], capped.rows, 1);
   assert.deepEqual(next.wakes, ["holder"]);
@@ -29,6 +30,8 @@ test("a rung with a reachable target waits at cap and wakes once next round", ()
   const replay = round([pending, person], next.rows, 1);
   assert.deepEqual(replay.wakes, []);
   assert.equal(replay.rows.size, 2);
+  assert.equal(replay.used, 0);
+  assert.deepEqual([...replay.rows.values()], [...next.rows.values()]);
 });
 
 test("a candidate that becomes wakeable at recheck is left pending unless allowed", () => {
@@ -36,3 +39,5 @@ test("a candidate that becomes wakeable at recheck is left pending unless allowe
   assert.deepEqual([...x.rows.values()], [{ ...skip, woken: false }]);
   assert.equal(x.used, 0);
 });
+
+test.skip("proposal, not main: record a wakeable rung as skipped when at cap");
