@@ -11,14 +11,38 @@ const sane = (s) => typeof s === "string" && s.length > 0 && s.length <= 240;
 const blockerKind = /^(?:[a-z][a-z0-9-]{0,31})$/;
 const idFor = (r, n) => r.toLowerCase() + "#" + n;
 
-export function sprintDayRecord(lines, mergeReceipts) {
+// Claim: | room-or-board | job number | claimant
+// A tagged Handoff adds | job:<number> | by:<claimant> | via:<room-or-board>.
+const sources = new Set(["room", "board"]);
+export function sprintDayRecord(
+  lines,
+  mergeReceipts,
+  { dayClosed = true } = {},
+) {
   const byPr = new Map();
   const friction = new Map();
+  const claims = new Map();
+  const deliveredClaims = new Set();
+  const claimKey = (job, claimant) => JSON.stringify([job, claimant]);
   let ignoredLines = 0;
   const addFriction = (kind, issue, next) =>
     friction.set(JSON.stringify([kind, issue, next]), { kind, issue, next });
   for (const line of lines) {
     const [first, ...rest] = line.split("|").map(field);
+    if (first === "Claim:") {
+      const [source, job, claimant] = rest;
+      if (
+        rest.length !== 3 ||
+        !sources.has(source) ||
+        !positive.test(job) ||
+        !sane(claimant)
+      ) {
+        ignoredLines++;
+      } else {
+        claims.set(claimKey(job, claimant), { job, claimant });
+      }
+      continue;
+    }
     if (first.startsWith("Friction:")) {
       const raw = first.slice("Friction:".length).trim();
       const tag = /^\[([^\]]+)\]\s*(.*)$/.exec(raw);
@@ -37,7 +61,7 @@ export function sprintDayRecord(lines, mergeReceipts) {
       addFriction(kind, issue, next);
       continue;
     }
-    if (first !== "Handoff:" || rest.length > 7) {
+    if (first !== "Handoff:" || (rest.length > 7 && rest.length !== 10)) {
       ignoredLines++;
       continue;
     }
@@ -49,7 +73,21 @@ export function sprintDayRecord(lines, mergeReceipts) {
       changeInput,
       blockerInput,
       nextInput,
+      jobTag,
+      actorTag,
+      sourceTag,
     ] = rest;
+    let claim;
+    if (rest.length === 10) {
+      const job = /^job:([1-9]\d*)$/.exec(jobTag)?.[1];
+      const claimant = /^by:(.+)$/.exec(actorTag)?.[1]?.trim();
+      const source = /^via:(room|board)$/.exec(sourceTag)?.[1];
+      if (!job || !sane(claimant) || !sources.has(source)) {
+        ignoredLines++;
+        continue;
+      }
+      claim = claimKey(job, claimant);
+    }
     const { fields, missing } = parseHandoffFields([
       shaInput,
       changeInput,
@@ -77,6 +115,7 @@ export function sprintDayRecord(lines, mergeReceipts) {
       ignoredLines++;
       continue;
     }
+    if (claim && claims.has(claim)) deliveredClaims.add(claim);
     const id = idFor(repository, number);
     const older = byPr.get(id);
     byPr.set(id, {
@@ -90,6 +129,17 @@ export function sprintDayRecord(lines, mergeReceipts) {
         older && (older.classificationConflict || older.scope !== scope),
       ),
     });
+  }
+  if (dayClosed) {
+    for (const [key, { job, claimant }] of claims) {
+      if (!deliveredClaims.has(key)) {
+        addFriction(
+          "missing-handoff",
+          `Job ${job}: claim has no handoff by day close`,
+          claimant,
+        );
+      }
+    }
   }
   const landed = [];
   const handoffs = [];

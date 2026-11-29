@@ -168,3 +168,43 @@ for (const [reason, receipt] of [
     ]);
   });
 }
+
+const claimLine = (source, job, actor = "contributor") =>
+  `Claim: | ${source} | ${job} | ${actor}`;
+const tagged = (source, job, actor = "contributor") =>
+  line("contribution") + ` | job:${job} | by:${actor} | via:${source}`;
+test("a room claim and handoff qualify exactly as their board equivalents", () => {
+  const room = sprintDayRecord(
+    [claimLine("room", 42), tagged("room", 42)],
+    [merge()],
+  );
+  const board = sprintDayRecord(
+    [claimLine("board", 42), tagged("board", 42)],
+    [merge()],
+  );
+  assert.deepEqual(room, board);
+  assert.equal(room.landed.length, 1);
+  assert.deepEqual(room.friction, []);
+});
+test("room claim without a matching handoff becomes friction only at day close", () => {
+  const claim = claimLine("room", 42);
+  const lines = [claim, claim, tagged("board", 42, "another")];
+  assert.deepEqual(
+    sprintDayRecord(lines, [], { dayClosed: false }).friction,
+    [],
+  );
+  assert.deepEqual(sprintDayRecord(lines, []).friction, [
+    { issue: "Job 42: claim has no handoff by day close", next: "contributor" },
+  ]);
+});
+test("partial room handoff does not clear a room claim", () => {
+  const x = sprintDayRecord(
+    [claimLine("room", 42), tagged("room", 42).replace(sha, " ")],
+    [],
+  );
+  assert.equal(x.handoffs.length, 0);
+  assert.deepEqual(
+    x.frictionByKind.map(({ kind }) => kind),
+    ["incomplete-handoff", "missing-handoff"],
+  );
+});
