@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { sprintDayRecord } from "./day-record.mjs";
+
+const sha = "a".repeat(40);
+const newer = "b".repeat(40);
+const line = (scope, n = 7, head = sha) =>
+  `Handoff: | upstream/project | ${n} | ${head} | ${scope} | docs | none | review lead`;
+const merge = (overrides = {}) => ({
+  repo: "upstream/project", number: 7, head: sha,
+  merged: true, scope: "contribution", mergeSha: "d".repeat(40), ...overrides,
+});
+
+test("counts only a verified, exact-head contribution merge", () => {
+  const x = sprintDayRecord([line("contribution")], [merge()]);
+  assert.deepEqual(x.landed.map(({ id, status }) => [id, status]), [["upstream/project#7", "landed"]]);
+  assert.equal(x.handoffs.length, 0);
+});
+test("fixture PR never lands, even if a merge receipt says merged", () => {
+  const x = sprintDayRecord([line("fixture")], [merge(), merge({ scope: "fixture" })]);
+  assert.equal(x.landed.length, 0);
+  assert.equal(x.handoffs[0].status, "fixture only");
+});
+test("stale or missing merge evidence leaves the newest handoff in review", () => {
+  const x = sprintDayRecord([line("contribution"), line("contribution", 7, newer)],
+    [merge(), merge({ head: newer, mergeSha: undefined }), merge({ head: newer, merged: false })]);
+  assert.equal(x.landed.length, 0);
+  assert.deepEqual(x.handoffs.map(({ sha: head, status }) => [head, status]), [[newer, "awaiting verified merge"]]);
+});
+test("conflicting scope stays out of landed, even with an exact merge", () => {
+  const x = sprintDayRecord([line("fixture"), line("contribution")], [merge()]);
+  assert.equal(x.landed.length, 0);
+  assert.equal(x.handoffs[0].status, "scope conflict");
+});
+test("deduplicates friction and records a concrete next actor", () => {
+  const f = "Friction: Board action missing | Next: connector owner";
+  const x = sprintDayRecord([f, f, "Friction: Missing actor", "Draft is green and supposedly merged"], []);
+  assert.deepEqual(x.friction, [{ issue: "Board action missing", next: "connector owner" }]);
+  assert.equal(x.ignoredLines, 2);
+  assert.equal(x.landed.length, 0);
+});
+test("a receipt for a different repository or PR number doesn't count", () => {
+  const x = sprintDayRecord([line("contribution")], [merge({ repo: "elsewhere/project" }), merge({ number: 8 })]);
+  assert.equal(x.landed.length, 0);
+});
