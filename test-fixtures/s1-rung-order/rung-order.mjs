@@ -4,7 +4,11 @@ const minute = 60_000;
 const botRungs = [1, 2];
 
 export function nextBotRung(job, records, asOf) {
-  if (job.groupClosed || !["claimed", "review", "ready"].includes(job.state))
+  if (
+    job.groupClosed ||
+    job.groupHidden ||
+    !["claimed", "review", "ready"].includes(job.state)
+  )
     return null;
   const rung = botRungs.find((n) => !records.has(n));
   if (!rung) return null;

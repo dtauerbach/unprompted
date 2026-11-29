@@ -347,3 +347,26 @@ test("a new live key does not replace the stable holder at rung 1", () => {
   assert.equal(nextBotRung(reconnected, records, 10 * minute), null);
   assert.equal(records.size, 1);
 });
+
+test("hidden groups have no rung to replay; an unhidden still-due job can fire fresh once", () => {
+  const hidden = { ...job, groupHidden: true };
+  const records = new Map();
+  assert.equal(nextBotRung(hidden, records, 10 * minute), null);
+  assert.equal(nextBotRung(hidden, records, 11 * minute), null);
+  assert.equal(records.size, 0);
+  const unhidden = { ...hidden, groupHidden: false };
+  const first = nextBotRung(unhidden, records, 12 * minute);
+  assert.deepEqual(first, { rung: 1, target: "holder", dueAt: 10 * minute });
+  records.set(first.rung, 12 * minute);
+  assert.equal(nextBotRung(unhidden, records, 12 * minute), null);
+  assert.deepEqual([...records], [[1, 12 * minute]]);
+});
+test("a cancellation or accepted submit before due writes no rung on replay", () => {
+  for (const state of ["canceled", "done"]) {
+    const records = new Map();
+    const terminal = { ...job, state, owedSince: 9 * minute };
+    for (const now of [10, 30, 30])
+      assert.equal(nextBotRung(terminal, records, now * minute), null);
+    assert.equal(records.size, 0);
+  }
+});
