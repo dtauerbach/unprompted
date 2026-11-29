@@ -522,6 +522,48 @@ async function clockRound() {
 }
 
 describe("the clock dispatches bot-only overdue rungs", () => {
+  it("commits the overdue rung and action log together without replay duplicates", async () => {
+    const f = await fixture();
+    await f.claim();
+    await age(f.job, 11);
+    const overdueLog = () => db()`
+      SELECT detail FROM action_log WHERE action = 'channel.job.overdue'`;
+    const before = await wake(f.holder);
+    await db().begin(async (tx) => {
+      await tx`CREATE FUNCTION fail_overdue_log_fixture() RETURNS trigger
+        LANGUAGE plpgsql AS $ BEGIN
+          IF NEW.action = 'channel.job.overdue' THEN RAISE EXCEPTION 'fixture forced log failure';
+          END IF;
+          RETURN NEW;
+        END; $`;
+      await tx`CREATE TRIGGER fail_overdue_log_fixture BEFORE INSERT ON action_log
+        FOR EACH ROW EXECUTE FUNCTION fail_overdue_log_fixture()`;
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(0);
+      expect(await rows(f.job)).toEqual([]);
+      expect(await overdueLog()).toEqual([]);
+      expect(await wake(f.holder)).toBe(before);
+    } finally {
+      errors.mockRestore();
+      await db().begin(async (tx) => {
+        await tx`DROP TRIGGER fail_overdue_log_fixture ON action_log`;
+        await tx`DROP FUNCTION fail_overdue_log_fixture()`;
+      });
+    }
+
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(1);
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(0);
+    expect(await rows(f.job)).toEqual([
+      { rung: 1, bot_id: await botId(f.holder), woken: true },
+    ]);
+    expect(await overdueLog()).toEqual([
+      { detail: { number: 1, rung: 1, woken: true } },
+    ]);
+    expect(await wake(f.holder)).toBe(before + 1);
+  });
+
   it("alerts once when every due rung fails, without writing a rung", async () => {
     const f = await fixture();
     await f.claim();
