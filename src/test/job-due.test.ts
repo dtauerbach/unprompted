@@ -570,11 +570,11 @@ describe("the clock dispatches bot-only overdue rungs", () => {
     const before = await wake(f.holder);
     await db().begin(async (tx) => {
       await tx`CREATE FUNCTION fail_overdue_log_fixture() RETURNS trigger
-        LANGUAGE plpgsql AS $ BEGIN
+        LANGUAGE plpgsql AS $$ BEGIN
           IF NEW.action = 'channel.job.overdue' THEN RAISE EXCEPTION 'fixture forced log failure';
           END IF;
           RETURN NEW;
-        END; $`;
+        END; $$`;
       await tx`CREATE TRIGGER fail_overdue_log_fixture BEFORE INSERT ON action_log
         FOR EACH ROW EXECUTE FUNCTION fail_overdue_log_fixture()`;
     });
