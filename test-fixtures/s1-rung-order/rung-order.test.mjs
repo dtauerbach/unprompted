@@ -504,3 +504,45 @@ test("rung 2 is never recorded after the job becomes canceled", () => {
     assert.deepEqual([...records], [[1, 22 * minute]]);
   }
 });
+
+for (const [name, review, target] of [
+  ["lead owes review", { reviewer: "lead" }, "reviewer"],
+  ["asker owes review", { reviewer: "reviewer", ask: true }, "lead"],
+  [
+    "lead owes review with no alternate",
+    { reviewer: "lead", noAlternate: true },
+    null,
+  ],
+]) {
+  test(`rung 2 follows review after holder submits: ${name}`, () => {
+    const records = new Map();
+    const first = nextBotRung(job, records, 22 * minute);
+    assert.deepEqual(first, { rung: 1, target: "holder", dueAt: 10 * minute });
+    records.set(first.rung, 22 * minute);
+    // Migration 100 redirects the obligation to the reviewer on submission.
+    // Migration 110 sends the second rung to the lead if it does not owe;
+    // otherwise the submitter (last mover) is excluded. Review starts a
+    // new episode; the earlier claim offer is not a standing review offer.
+    const after = {
+      ...job,
+      ...review,
+      state: "review",
+      owedSince: 25 * minute,
+      lastMover: "holder",
+      standingOffer: null,
+      candidates: job.candidates.map((c) => ({
+        ...c,
+        eligible:
+          ["holder", "lead"].includes(c.id) ||
+          (c.id === "reviewer" && !review.noAlternate),
+      })),
+    };
+    assert.equal(nextBotRung(after, records, 37 * minute - 1), null);
+    const row = nextBotRung(after, records, 37 * minute);
+    assert.deepEqual(row, { rung: 2, target, dueAt: 37 * minute });
+    records.set(row.rung, 37 * minute);
+    assert.equal(nextBotRung(after, records, 37 * minute), null);
+    assert.equal(nextBotRung(after, records, 60 * minute), null);
+    assert.equal(records.size, 2);
+  });
+}
