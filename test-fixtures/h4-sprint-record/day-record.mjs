@@ -1,3 +1,5 @@
+import { parseHandoffFields } from "./handoff-line.mjs";
+
 // Offline sprint record from normalized handoff and Friction lines plus
 // separately verified merge receipts. No network or live sprint input.
 const positive = /^[1-9]\d*$/;
@@ -35,13 +37,9 @@ export function sprintDayRecord(lines, mergeReceipts) {
       ignoredLines++;
       continue;
     }
-    const [repository, number, sha, scope, change, blocker, next] = rest;
-    const missing = [
-      ["SHA", sha],
-      ["change", change],
-      ["blocker", blocker],
-      ["next actor", next],
-    ].filter(([, value]) => !value).map(([name]) => name);
+    const [repository, number, shaInput, scope, changeInput, blockerInput, nextInput] = rest;
+    const { fields, missing } = parseHandoffFields([shaInput, changeInput, blockerInput, nextInput]);
+    const { SHA: sha, change, blocker, "next actor": next } = fields;
     if (missing.length && repo.test(repository) && positive.test(number)) {
       const issue = "Incomplete handoff " + idFor(repository, number) + ": missing " + missing.join(", ");
       const repair = sane(next) ? next : "handoff author";

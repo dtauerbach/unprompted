@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { sprintDayRecord } from "./day-record.mjs";
+import { parseHandoffFields } from "./handoff-line.mjs";
 
 const sha = "a".repeat(40);
 const newer = "b".repeat(40);
@@ -82,4 +83,17 @@ test("groups distinct friction by explicit kind and lists all responsible next a
     { kind: "unclassified", count: 1, nextActors: ["contributor"] },
   ]);
   assert.equal(x.friction.length, 5);
+});
+
+test("shared handoff parser names missing canonical fields in named input", () => {
+  const x = parseHandoffFields("Handoff: SHA: abc | change: docs | next actor: lead");
+  assert.deepEqual(x.missing, ["blocker"]);
+  assert.deepEqual(x.duplicates, []);
+  assert.equal(x.fields["next actor"], "lead");
+});
+test("legacy blocked and next labels normalize, without hiding duplicates", () => {
+  const x = parseHandoffFields("SHA: abc | change: docs | Blocked: none | Next: lead | next actor: helper");
+  assert.deepEqual(x.missing, []);
+  assert.deepEqual(x.duplicates, ["next actor"]);
+  assert.equal(x.fields.blocker, "none");
 });
