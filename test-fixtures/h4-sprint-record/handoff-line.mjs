@@ -15,6 +15,7 @@ export function parseHandoffFields(line) {
   const fields = Object.create(null);
   const seen = new Set();
   const duplicates = new Set();
+  const unsafe = new Set();
   const parts = Array.isArray(line)
     ? line
     : line.replace(/^\s*handoff\s*:\s*/i, "").split("|");
@@ -29,11 +30,18 @@ export function parseHandoffFields(line) {
     if (seen.has(label)) duplicates.add(label);
     seen.add(label);
     const value = clean(Array.isArray(line) ? part : named?.[2]);
-    if (value) fields[label] = value;
+    if (
+      /(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/i.test(value) ||
+      /\b(?:pair|link|conn|own)_[A-Za-z0-9_-]+\b/i.test(value)
+    ) {
+      unsafe.add(label);
+      delete fields[label];
+    } else if (value && !unsafe.has(label)) fields[label] = value;
   }
   return {
     fields,
     missing: HANDOFF_FIELDS.filter((key) => !Object.hasOwn(fields, key)),
     duplicates: HANDOFF_FIELDS.filter((key) => duplicates.has(key)),
+    unsafe: HANDOFF_FIELDS.filter((key) => unsafe.has(key)),
   };
 }

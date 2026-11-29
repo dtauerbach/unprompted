@@ -337,3 +337,30 @@ test("Friction groups use explicit job tags and never guess track from text", ()
     },
   ]);
 });
+
+test("URL and code-shaped values mark only their fields and are not echoed", () => {
+  const secret = ["pair", "synthetic_example"].join("_");
+  const url = "https:" + "//example.invalid/private";
+  const x = parseHandoffFields(
+    `SHA: ${sha} | change: PR #42 | blocker: ${secret} | next actor: ${url}`,
+  );
+  assert.deepEqual(x.unsafe, ["blocker", "next actor"]);
+  assert.equal(x.fields.SHA, sha);
+  assert.equal(x.fields.change, "PR #42");
+  assert.ok(!JSON.stringify(x).includes(secret));
+  assert.ok(!JSON.stringify(x).includes(url));
+  for (const name of ["link", "conn", "own"]) {
+    assert.deepEqual(parseHandoffFields(`blocker: ${name}_synthetic`).unsafe, [
+      "blocker",
+    ]);
+  }
+  const y = sprintDayRecord(
+    [line("contribution").replace("docs", url)],
+    [merge()],
+  );
+  assert.equal(y.landed.length, 0);
+  assert.deepEqual(y.friction, [
+    { issue: "Handoff not ready: unsafe change", next: "handoff author" },
+  ]);
+  assert.ok(!JSON.stringify(y).includes(url));
+});

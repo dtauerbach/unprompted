@@ -127,13 +127,22 @@ export function sprintDayRecord(
       claim = claimKey(job, claimant);
       sprintJob = job;
     }
-    const { fields, missing } = parseHandoffFields([
+    const { fields, missing, unsafe } = parseHandoffFields([
       shaInput,
       changeInput,
       blockerInput,
       nextInput,
     ]);
     const { SHA: sha, change, blocker, "next actor": next } = fields;
+    if (unsafe.length) {
+      addFriction(
+        "unsafe-handoff",
+        `Handoff not ready: unsafe ${unsafe.join(", ")}`,
+        "handoff author",
+        trackFor(sprintJob),
+      );
+      continue;
+    }
     if (missing.length && repo.test(repository) && positive.test(number)) {
       const issue =
         "Incomplete handoff " +
