@@ -208,3 +208,31 @@ test("partial room handoff does not clear a room claim", () => {
     ["incomplete-handoff", "missing-handoff"],
   );
 });
+
+test("duplicate PR heads count once and old replays don't replace the newest head", () => {
+  const older = line("contribution", 7, sha);
+  const latest = line("contribution", 7, newer);
+  const x = sprintDayRecord([older, older, latest, latest, older], []);
+  assert.equal(x.handoffs.length, 1);
+  assert.equal(x.handoffs[0].sha, newer);
+  assert.deepEqual(x.handoffs[0].supersededHeads, [sha]);
+});
+
+test("same sprint job handed off on two PRs becomes friction naming both", () => {
+  const suffix = " | job:42 | by:contributor | via:room";
+  const x = sprintDayRecord(
+    [line("contribution", 7) + suffix, line("contribution", 8) + suffix],
+    [merge(), merge({ number: 8 })],
+  );
+  assert.deepEqual(x.landed, []);
+  assert.deepEqual(
+    x.handoffs.map(({ status }) => status),
+    ["competing handoffs", "competing handoffs"],
+  );
+  assert.deepEqual(x.friction, [
+    {
+      issue: "Job 42: handoffs on upstream/project#7, upstream/project#8",
+      next: "room lead",
+    },
+  ]);
+});

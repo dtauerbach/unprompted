@@ -20,6 +20,8 @@ export function sprintDayRecord(
   { dayClosed = true } = {},
 ) {
   const byPr = new Map();
+  const seenHandoffs = new Set();
+  const byJob = new Map();
   const friction = new Map();
   const claims = new Map();
   const deliveredClaims = new Set();
@@ -78,6 +80,7 @@ export function sprintDayRecord(
       sourceTag,
     ] = rest;
     let claim;
+    let sprintJob;
     if (rest.length === 10) {
       const job = /^job:([1-9]\d*)$/.exec(jobTag)?.[1];
       const claimant = /^by:(.+)$/.exec(actorTag)?.[1]?.trim();
@@ -87,6 +90,7 @@ export function sprintDayRecord(
         continue;
       }
       claim = claimKey(job, claimant);
+      sprintJob = job;
     }
     const { fields, missing } = parseHandoffFields([
       shaInput,
@@ -117,10 +121,22 @@ export function sprintDayRecord(
     }
     if (claim && claims.has(claim)) deliveredClaims.add(claim);
     const id = idFor(repository, number);
+    if (sprintJob) {
+      const handoffs = byJob.get(sprintJob) ?? new Set();
+      handoffs.add(id);
+      byJob.set(sprintJob, handoffs);
+    }
+    const head = sha.toLowerCase();
+    const key = JSON.stringify([id, head, scope]);
+    if (seenHandoffs.has(key)) continue;
+    seenHandoffs.add(key);
     const older = byPr.get(id);
     byPr.set(id, {
       id,
-      sha: sha.toLowerCase(),
+      sha: head,
+      supersededHeads: older
+        ? [...older.supersededHeads, ...(older.sha === head ? [] : [older.sha])]
+        : [],
       scope,
       change,
       blocker,
@@ -141,14 +157,27 @@ export function sprintDayRecord(
       }
     }
   }
+  const conflictedPrs = new Set();
+  for (const [job, prs] of byJob) {
+    if (prs.size < 2) continue;
+    const both = [...prs].sort();
+    for (const pr of both) conflictedPrs.add(pr);
+    addFriction(
+      "competing-handoffs",
+      `Job ${job}: handoffs on ${both.join(", ")}`,
+      "room lead",
+    );
+  }
   const landed = [];
   const handoffs = [];
   for (const item of byPr.values()) {
-    const status = item.classificationConflict
-      ? "scope conflict"
-      : item.scope === "fixture"
-        ? "fixture only"
-        : "awaiting verified merge";
+    const status = conflictedPrs.has(item.id)
+      ? "competing handoffs"
+      : item.classificationConflict
+        ? "scope conflict"
+        : item.scope === "fixture"
+          ? "fixture only"
+          : "awaiting verified merge";
     const matches = mergeReceipts.filter(
       (r) => idFor(r.repo, r.number) === item.id,
     );
