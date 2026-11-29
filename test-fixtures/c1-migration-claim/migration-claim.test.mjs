@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   checkMigrationBranch,
   checkMigrationClaim,
+  checkMigrationPlanClaim,
+  parseMigrationPlan,
 } from "./migration-claim.mjs";
 
 const fixture = {
@@ -104,3 +106,38 @@ test("two open drafts sharing a number name both files and a successor after bot
   });
   assert.equal(x[1].status, "claimed");
 });
+
+const migrationLine =
+  "- Migrations: claim the number first (next free 117; 101-104 reserved; 107 #14, 108 #16, 116 later fixture).";
+test("reads the pasted plan and requires the exact claim label", () => {
+  const parsed = parseMigrationPlan(migrationLine);
+  assert.deepEqual(parsed.errors, []);
+  assert.equal(parsed.nextFree, 117);
+  const file = "db/migrations/107_example.sql";
+  assert.equal(
+    checkMigrationPlanClaim({ file, line: migrationLine, claimLabel: "#14" })
+      .status,
+    "claimed",
+  );
+  assert.equal(
+    checkMigrationPlanClaim({ file, line: migrationLine, claimLabel: "#999" })
+      .status,
+    "clash",
+  );
+});
+
+for (const [bad, named] of [
+  [migrationLine.replace("108 #16", "garbled"), "garbled"],
+  [migrationLine.replace("108 #16", "107 #16"), "107 #16"],
+  [migrationLine.replace("next free 117", "next free 107"), "next free 107"],
+]) {
+  test(`invalid pasted line names ${named}`, () => {
+    const x = checkMigrationPlanClaim({
+      file: "db/migrations/117_new.sql",
+      line: bad,
+      claimLabel: "#999",
+    });
+    assert.equal(x.status, "invalid plan");
+    assert.ok(x.entries.includes(named));
+  });
+}

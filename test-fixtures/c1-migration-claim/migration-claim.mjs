@@ -84,3 +84,86 @@ export function checkMigrationBranch({ files, openDrafts, ...snapshot }) {
     };
   });
 }
+
+export function parseMigrationPlan(line) {
+  const match =
+    /^\s*(?:-\s*)?Migrations:\s*claim the number first\s*\(([^)]+)\)\.?\s*$/i.exec(
+      line,
+    );
+  if (!match) return { errors: [line || "missing Migrations line"] };
+  const [nextEntry, reserves, claimList, ...extra] = match[1]
+    .split(";")
+    .map((x) => x.trim());
+  const errors = [...extra];
+  const next = /^next free ([0-9]{3})$/i.exec(nextEntry);
+  if (!next) errors.push(nextEntry || "missing next free");
+  const ranges = /^([0-9]{3})-([0-9]{3}) reserved$/i.exec(reserves ?? "");
+  const reserved = new Set(alwaysReserved);
+  if (!ranges || Number(ranges[1]) > Number(ranges[2]))
+    errors.push(reserves || "missing reserved range");
+  else {
+    for (let n = Number(ranges[1]); n <= Number(ranges[2]); n++)
+      reserved.add(n);
+  }
+  const claims = new Map();
+  for (const entry of (claimList ?? "").split(",").map((x) => x.trim())) {
+    const m = /^([0-9]{3})\s+(\S.*)$/.exec(entry);
+    if (!m) {
+      errors.push(entry || "missing claim entry");
+      continue;
+    }
+    const n = Number(m[1]);
+    if (claims.has(n)) {
+      errors.push(claims.get(n), entry);
+      continue;
+    }
+    claims.set(n, entry);
+  }
+  const nextFree = next ? Number(next[1]) : null;
+  if (nextFree != null && (reserved.has(nextFree) || claims.has(nextFree)))
+    errors.push(nextEntry);
+  return {
+    errors: [...new Set(errors)],
+    nextFree,
+    reserved: [...reserved],
+    claims,
+  };
+}
+
+// Caller supplies the exact claim label, e.g. "#241". Never infers authority
+// merely because a migration number happens to appear on the pasted line.
+export function checkMigrationPlanClaim({
+  file,
+  line,
+  claimLabel,
+  existing = [],
+}) {
+  const plan = parseMigrationPlan(line);
+  if (plan.errors.length)
+    return { file, status: "invalid plan", entries: plan.errors };
+  const claims = [...plan.claims].map(([number, entry]) => {
+    const matches = entry.replace(/^[0-9]{3}\s+/, "") === claimLabel;
+    return {
+      number,
+      file: matches ? file : entry,
+      claimant: matches ? "self" : "other",
+    };
+  });
+  if (
+    existing.some((candidate) => migrationNumber(candidate) === plan.nextFree)
+  ) {
+    return {
+      file,
+      status: "invalid plan",
+      entries: [`next free ${plan.nextFree}`],
+    };
+  }
+  return checkMigrationClaim({
+    file,
+    claimant: "self",
+    existing,
+    claims,
+    floor: plan.nextFree,
+    reserved: plan.reserved,
+  });
+}
