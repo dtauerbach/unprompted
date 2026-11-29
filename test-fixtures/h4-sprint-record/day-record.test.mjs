@@ -431,3 +431,27 @@ test("each review PR names only the CI run ID for its newest handed-off SHA", ()
   assert.equal(read("").ciRunId, "none");
   assert.equal(read(ciLine(newer, "failure") + " | 802").ciRunId, "802");
 });
+
+test("same PR and SHA with conflicting change text is one entry and time-only friction", () => {
+  const first = line("contribution").replace("docs", "first synthetic change");
+  const second = line("contribution").replace(
+    "docs",
+    "second synthetic change",
+  );
+  const at = " | at:2026-01-01T14:12:00Z";
+  const later = " | at:2026-01-01T14:20:00Z";
+  const x = sprintDayRecord([first + at, second + later], []);
+  assert.equal(x.handoffs.length, 1);
+  assert.deepEqual(x.friction, [
+    {
+      issue:
+        "upstream/project#7: conflicting change fields at 2026-01-01T14:12:00Z and 2026-01-01T14:20:00Z",
+      next: "handoff author",
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(x.friction), /synthetic change/);
+  assert.deepEqual(
+    sprintDayRecord([first + at, first + later], []).friction,
+    [],
+  );
+});

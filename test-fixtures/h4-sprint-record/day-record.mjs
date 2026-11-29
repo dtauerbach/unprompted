@@ -51,7 +51,7 @@ export function sprintDayRecord(
 ) {
   const checks = pastedChecks(ciLines);
   const byPr = new Map();
-  const seenHandoffs = new Set();
+  const seenHandoffs = new Map();
   const byJob = new Map();
   const friction = new Map();
   const claims = new Map();
@@ -104,6 +104,15 @@ export function sprintDayRecord(
       }
       addFriction(kind, issue, next, trackFor(jobTag?.[1]));
       continue;
+    }
+    let handedAt;
+    const timeTag = rest.at(-1);
+    if (first === "Handoff:" && timeTag?.startsWith("at:")) {
+      handedAt = rest.pop().slice(3);
+      if (!handedAt.endsWith("Z") || !Number.isFinite(Date.parse(handedAt))) {
+        ignoredLines++;
+        continue;
+      }
     }
     if (first !== "Handoff:" || (rest.length > 7 && rest.length !== 10)) {
       ignoredLines++;
@@ -179,8 +188,19 @@ export function sprintDayRecord(
     }
     const head = sha.toLowerCase();
     const key = JSON.stringify([id, head, scope]);
-    if (seenHandoffs.has(key)) continue;
-    seenHandoffs.add(key);
+    const prior = seenHandoffs.get(key);
+    if (prior) {
+      if (prior.change !== change) {
+        addFriction(
+          "conflicting-change",
+          `${id}: conflicting change fields at ${prior.handedAt ?? "unknown time"} and ${handedAt ?? "unknown time"}`,
+          "handoff author",
+          trackFor(sprintJob),
+        );
+      }
+      continue;
+    }
+    seenHandoffs.set(key, { change, handedAt });
     const older = byPr.get(id);
     byPr.set(id, {
       id,
