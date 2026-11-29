@@ -5,12 +5,15 @@ type ActionEvidence = "available" | "missing" | "denied" | "listed";
 type Snapshot = {
   boardRead: boolean;
   boardMoves?: ActionEvidence;
+  advertisedToolsVersion?: string;
+  installedToolsVersion?: string;
   githubRead: boolean;
   forkPr?: ActionEvidence;
 };
 
 type Next =
   | { actor: "connector_owner"; action: "enable_board_move_tools" }
+  | { actor: "contributor_person"; action: "refresh_unprompted_tools" }
   | {
       actor: "lead";
       action: "check_board_move_eligibility" | "reassign_if_setup_unavailable";
@@ -31,6 +34,15 @@ export function newcomerDecision(snapshot: Snapshot) {
 
   if (!snapshot.boardRead) {
     next.push({ actor: "contributor", action: "establish_board_read" });
+  } else if (
+    snapshot.boardMoves === "listed" &&
+    snapshot.advertisedToolsVersion &&
+    snapshot.advertisedToolsVersion !== snapshot.installedToolsVersion
+  ) {
+    next.push({
+      actor: "contributor_person",
+      action: "refresh_unprompted_tools",
+    });
   } else if (snapshot.boardMoves === "missing") {
     next.push({ actor: "connector_owner", action: "enable_board_move_tools" });
   } else if (snapshot.boardMoves === "denied") {

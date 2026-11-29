@@ -78,6 +78,28 @@ describe("C1: newcomer decision before claiming a coding job", () => {
     ]);
   });
 
+  it("does not trust a listed move tool on a stale installed version", () => {
+    const base = {
+      boardRead: true,
+      boardMoves: "listed",
+      githubRead: true,
+      forkPr: "available",
+      advertisedToolsVersion: "new",
+    } as const;
+    for (const installedToolsVersion of ["old", undefined]) {
+      expect(newcomerDecision({ ...base, installedToolsVersion })).toEqual({
+        scope: "synthetic_fixture",
+        next: [
+          { actor: "contributor_person", action: "refresh_unprompted_tools" },
+        ],
+        contributionLanded: false,
+      });
+    }
+    expect(
+      newcomerDecision({ ...base, installedToolsVersion: "new" }).next,
+    ).toEqual([{ actor: "contributor", action: "confirm_board_move_access" }]);
+  });
+
   it("requires reads even if a fixture reports both actions available", () => {
     expect(
       newcomerDecision({
