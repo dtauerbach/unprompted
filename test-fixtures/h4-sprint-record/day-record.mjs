@@ -170,6 +170,7 @@ export function sprintDayRecord(
   }
   const landed = [];
   const handoffs = [];
+  const reviewQueue = [];
   for (const item of byPr.values()) {
     const status = conflictedPrs.has(item.id)
       ? "competing handoffs"
@@ -196,6 +197,16 @@ export function sprintDayRecord(
       continue;
     }
     handoffs.push({ ...item, status });
+    const reviews = matches.filter((r) => r.head?.toLowerCase() === item.sha);
+    reviewQueue.push({
+      id: item.id,
+      sha: item.sha,
+      supersededHeads: item.supersededHeads,
+      status: reviews.some((r) => r.review === "approved")
+        ? "reviewed"
+        : "waiting",
+      next: item.next,
+    });
     if (status !== "awaiting verified merge") continue;
     const why = matches.some(
       (r) =>
@@ -222,6 +233,7 @@ export function sprintDayRecord(
   return {
     landed,
     handoffs,
+    reviewQueue,
     friction: entries.map(({ issue, next }) => ({ issue, next })),
     frictionByKind: [...groups.values()]
       .sort((a, b) => a.kind.localeCompare(b.kind))

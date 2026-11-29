@@ -236,3 +236,36 @@ test("same sprint job handed off on two PRs becomes friction naming both", () =>
     },
   ]);
 });
+
+test("Review queue lists only the newest handoff and treats green CI without review as waiting", () => {
+  const x = sprintDayRecord(
+    [
+      line("contribution", 7, sha),
+      line("contribution", 7, newer),
+      line("contribution", 7, sha),
+    ],
+    [
+      merge({ head: sha, merged: false, review: "approved" }),
+      merge({ head: newer, merged: false, ci: "success" }),
+    ],
+  );
+  assert.deepEqual(x.reviewQueue, [
+    {
+      id: "upstream/project#7",
+      sha: newer,
+      supersededHeads: [sha],
+      status: "waiting",
+      next: "review lead",
+    },
+  ]);
+});
+
+test("only an exact-head approval marks the review done; a verified merge leaves the queue", () => {
+  const handoff = [line("contribution")];
+  assert.equal(
+    sprintDayRecord(handoff, [merge({ merged: false, review: "approved" })])
+      .reviewQueue[0].status,
+    "reviewed",
+  );
+  assert.deepEqual(sprintDayRecord(handoff, [merge()]).reviewQueue, []);
+});
