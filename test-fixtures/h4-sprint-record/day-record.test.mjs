@@ -695,3 +695,36 @@ test("Merged without gate names missing exact-head review and CI for verified me
     ["upstream/project#7"],
   );
 });
+
+test("Lapsed claims measures observed same-day lease episodes and later claims", () => {
+  const at = (time) => `2026-01-01T${time}:00Z`;
+  const claim = (job, holder, claimed, lease, overrides = {}) => ({
+    job,
+    holder,
+    claimedAt: at(claimed),
+    leaseUntil: at(lease),
+    submittedAt: null,
+    releasedAt: null,
+    ...overrides,
+  });
+  const lapsed = claim(42, "@builder", "14:00", "14:30");
+  const record = sprintDayRecord([], [], {
+    recordStart: at("14:00"),
+    recordEnd: at("16:00"),
+    claimEpisodes: [
+      lapsed,
+      { ...lapsed, holder: "builder" },
+      claim(42, "reviewer", "14:34", "15:15", { submittedAt: at("14:55") }),
+      claim(43, "builder", "14:05", "14:25", { releasedAt: at("14:25") }),
+      claim(44, "quiet", "14:10", "14:40"),
+      claim(44, "reviewer", "16:01", "16:30"),
+      claim(45, "builder", "13:50", "14:20"),
+      claim(46, "builder", "15:45", "16:15"),
+      claim(47, "builder", "14:20", "14:40", { releasedAt: undefined }),
+    ],
+  });
+  assert.deepEqual(record.lapsedClaims, [
+    { job: 42, holder: "builder", minutesHeld: 30, claimedAgain: true },
+    { job: 44, holder: "quiet", minutesHeld: 30, claimedAgain: false },
+  ]);
+});

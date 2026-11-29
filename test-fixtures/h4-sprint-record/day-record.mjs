@@ -70,6 +70,8 @@ export function sprintDayRecord(
     changedFilesByHead = new Map(),
     waitLines = "",
     recordEnd,
+    recordStart,
+    claimEpisodes = [],
     leaderActor = "room lead",
     roomMemberHandles = [],
   } = {},
@@ -487,6 +489,7 @@ export function sprintDayRecord(
     redOutsideChange,
     awaitingReview,
     mergedWithoutGate,
+    lapsedClaims: lapsedClaimEpisodes(claimEpisodes, recordStart, recordEnd),
     byMember: [...memberStats].map(([member, { heads, prs, latest }]) => ({
       member,
       handoffs: heads.size,
@@ -523,6 +526,69 @@ export function sprintDayRecord(
     ignoredLines,
   };
   return { ...record, summaryByTrack: summarizeDaySections(record) };
+}
+
+// Normalized fixture observations. Null means no submit/release was observed
+// in a complete episode; absent data cannot prove that a claim lapsed.
+function lapsedClaimEpisodes(episodes, recordStart, recordEnd) {
+  const utc = (value) =>
+    typeof value === "string" && value.endsWith("Z") ? Date.parse(value) : NaN;
+  const start = utc(recordStart);
+  const end = utc(recordEnd);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end)
+    return [];
+
+  const observed = new Map();
+  for (const episode of episodes) {
+    const { job } = episode;
+    const holder = memberHandle(episode.holder);
+    const claimed = utc(episode.claimedAt);
+    const lease = utc(episode.leaseUntil);
+    if (
+      !Number.isSafeInteger(job) ||
+      job <= 0 ||
+      !holder ||
+      !Number.isFinite(claimed) ||
+      claimed > end
+    )
+      continue;
+    const endedByLease = [episode.submittedAt, episode.releasedAt].every(
+      (value) =>
+        value === null || (Number.isFinite(utc(value)) && utc(value) > lease),
+    );
+    const lapsed =
+      Number.isFinite(lease) &&
+      lease > claimed &&
+      lease <= end &&
+      claimed >= start &&
+      endedByLease;
+    const key = JSON.stringify([job, holder, claimed]);
+    const prior = observed.get(key);
+    observed.set(key, {
+      job,
+      holder,
+      claimed,
+      lease,
+      lapsed: lapsed && (!prior || (prior.lapsed && prior.lease === lease)),
+    });
+  }
+  const claims = [...observed.values()];
+  return claims
+    .filter((claim) => claim.lapsed)
+    .sort(
+      (a, b) =>
+        a.claimed - b.claimed ||
+        a.job - b.job ||
+        a.holder.localeCompare(b.holder),
+    )
+    .map(({ job, holder, claimed, lease }) => ({
+      job,
+      holder,
+      minutesHeld: (lease - claimed) / 60_000,
+      claimedAgain: claims.some(
+        (other) => other.job === job && other.claimed >= lease,
+      ),
+    }));
 }
 
 function summarizeDaySections({ landed, reviewQueue, frictionByKind }) {
