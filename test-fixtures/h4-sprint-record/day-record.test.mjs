@@ -557,3 +557,39 @@ test("an exact red run outside changed files stays red, not green", () => {
     [],
   );
 });
+
+test("Awaiting review counts all distinct handoffs and elapsed time since the first", () => {
+  const first = line("contribution", 7, sha) + " | at:2026-01-01T14:00:00Z";
+  const second = line("contribution", 7, newer) + " | at:2026-01-01T14:40:00Z";
+  const inFlight = line("contribution", 8, sha).replace(
+    "review lead",
+    "contributor",
+  );
+  const lines = [first, second, second, inFlight];
+  const opts = { recordEnd: "2026-01-01T14:50:00Z" };
+  const x = sprintDayRecord(
+    lines,
+    [merge({ merged: false, review: "approved" })],
+    opts,
+  );
+  assert.deepEqual(x.awaitingReview, [
+    {
+      id: "upstream/project#7",
+      shortSha: newer.slice(0, 7),
+      handoffs: 2,
+      minutesSinceFirst: 50,
+    },
+  ]);
+  assert.deepEqual(
+    sprintDayRecord(
+      lines,
+      [merge({ head: newer, merged: false, review: "changes_requested" })],
+      opts,
+    ).awaitingReview,
+    [],
+  );
+  assert.deepEqual(
+    sprintDayRecord(lines, [merge({ head: newer })], opts).awaitingReview,
+    [],
+  );
+});

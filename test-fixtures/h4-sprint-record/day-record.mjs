@@ -65,6 +65,7 @@ export function sprintDayRecord(
     changedFilesByHead = new Map(),
     waitLines = "",
     recordEnd,
+    leaderActor = "room lead",
   } = {},
 ) {
   const checks = pastedChecks(ciLines);
@@ -72,6 +73,7 @@ export function sprintDayRecord(
   const byPr = new Map();
   const seenHandoffs = new Map();
   const byJob = new Map();
+  const handoffHistory = new Map();
   const friction = new Map();
   const claims = new Map();
   const deliveredClaims = new Set();
@@ -221,6 +223,9 @@ export function sprintDayRecord(
       continue;
     }
     seenHandoffs.set(key, { change, handedAt });
+    const trail = handoffHistory.get(id) ?? new Map();
+    if (!trail.has(head)) trail.set(head, handedAt);
+    handoffHistory.set(id, trail);
     const older = byPr.get(id);
     byPr.set(id, {
       id,
@@ -267,6 +272,7 @@ export function sprintDayRecord(
   const reviewQueue = [];
   const noGreenRun = [];
   const redOutsideChange = [];
+  const awaitingReview = [];
   for (const item of byPr.values()) {
     const ci = checks.get(item.id);
     const current = ci?.get(item.sha);
@@ -325,6 +331,28 @@ export function sprintDayRecord(
     }
     handoffs.push({ ...item, status });
     const reviews = matches.filter((r) => r.head?.toLowerCase() === item.sha);
+    const hasReview = reviews.some((r) =>
+      ["approved", "changes_requested", "commented"].includes(r.review),
+    );
+    if (
+      !hasReview &&
+      [leaderActor, "lead", "review lead"].includes(item.next)
+    ) {
+      const trail = handoffHistory.get(item.id);
+      const times = [...trail.values()]
+        .map((at) => Date.parse(at))
+        .filter(Number.isFinite);
+      const firstAt = times.length === trail.size ? Math.min(...times) : NaN;
+      awaitingReview.push({
+        id: item.id,
+        shortSha: item.sha.slice(0, 7),
+        handoffs: trail.size,
+        minutesSinceFirst:
+          Number.isFinite(firstAt) && Number.isFinite(endAt)
+            ? (endAt - firstAt) / 60_000
+            : null,
+      });
+    }
     const observedChecks = checks.get(item.id);
     const observed = observedChecks?.get(item.sha);
     const exactCheck = observed?.state;
@@ -398,6 +426,7 @@ export function sprintDayRecord(
     reviewQueue,
     noGreenRun,
     redOutsideChange,
+    awaitingReview,
     stillBlocked: [...byPr.values()]
       .filter(({ blocker }) => blocker.toLowerCase() !== "none")
       .map(({ id, sha, blocker, next }) => ({
