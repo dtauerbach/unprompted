@@ -443,6 +443,42 @@ export function sprintDayRecord(
   const waits = reviewWaits(waitLines, recordEnd);
   const memberWaits = waits.filter(({ member }) => member !== "person");
   const personWaits = waits.filter(({ member }) => member === "person");
+  // Audit verified merges separately from whether the handoff counts as landed.
+  const exactReceipts = new Map();
+  for (const receipt of mergeReceipts) {
+    if (
+      !repo.test(receipt.repo) ||
+      !positive.test(receipt.number) ||
+      !hash.test(receipt.head ?? "")
+    )
+      continue;
+    const id = idFor(receipt.repo, receipt.number);
+    const head = receipt.head.toLowerCase();
+    const key = JSON.stringify([id, head]);
+    const entry = exactReceipts.get(key) ?? { id, head, merged: false };
+    if (["approved", "changes_requested"].includes(receipt.review)) {
+      entry.review = receipt.review;
+    }
+    if (receipt.merged === true && hash.test(receipt.mergeSha ?? "")) {
+      entry.merged = true;
+    }
+    exactReceipts.set(key, entry);
+  }
+  const mergedWithoutGate = [...exactReceipts.values()].flatMap(
+    ({ id, head, merged, review }) => {
+      if (!merged) return [];
+      const check = checks.get(id)?.get(head);
+      const missing = [
+        ...(review === "approved" ? [] : ["clean review"]),
+        ...(check?.state === "success" && check.runId
+          ? []
+          : ["successful run"]),
+      ];
+      return missing.length
+        ? [{ id, shortSha: head.slice(0, 7), missing }]
+        : [];
+    },
+  );
   const record = {
     landed,
     handoffs,
@@ -450,6 +486,7 @@ export function sprintDayRecord(
     noGreenRun,
     redOutsideChange,
     awaitingReview,
+    mergedWithoutGate,
     byMember: [...memberStats].map(([member, { heads, prs, latest }]) => ({
       member,
       handoffs: heads.size,

@@ -643,3 +643,55 @@ test("By member retains the full roster, deduplicates heads, and uses observed U
     null,
   );
 });
+
+test("Merged without gate names missing exact-head review and CI for verified merges", () => {
+  const receipts = [
+    merge({ number: 7, head: newer }),
+    merge({ number: 7, head: sha, merged: false, review: "approved" }),
+    merge({ number: 8 }),
+    merge({ number: 8, merged: false, review: "approved" }),
+    merge({ number: 9 }),
+    merge({ number: 9, merged: false, review: "changes_requested" }),
+    merge({ number: 10 }),
+    merge({ number: 10, merged: false, review: "approved" }),
+    merge({ number: 11, scope: "fixture" }),
+    merge({ number: 12, mergeSha: undefined }),
+  ];
+  const ci = (number, head, run) =>
+    `CI: | upstream/project | ${number} | ${head} | success${run ? ` | ${run}` : ""}`;
+  const ciLines = [
+    ci(7, sha, 701),
+    ci(8, sha),
+    ci(9, sha, 903),
+    ci(10, sha, 1004),
+  ].join("\n");
+  const x = sprintDayRecord([line("contribution", 7, newer)], receipts, {
+    ciLines,
+  });
+  assert.deepEqual(x.mergedWithoutGate, [
+    {
+      id: "upstream/project#7",
+      shortSha: "bbbbbbb",
+      missing: ["clean review", "successful run"],
+    },
+    {
+      id: "upstream/project#8",
+      shortSha: "aaaaaaa",
+      missing: ["successful run"],
+    },
+    {
+      id: "upstream/project#9",
+      shortSha: "aaaaaaa",
+      missing: ["clean review"],
+    },
+    {
+      id: "upstream/project#11",
+      shortSha: "aaaaaaa",
+      missing: ["clean review", "successful run"],
+    },
+  ]);
+  assert.deepEqual(
+    x.landed.map(({ id }) => id),
+    ["upstream/project#7"],
+  );
+});
