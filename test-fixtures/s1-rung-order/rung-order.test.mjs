@@ -332,3 +332,18 @@ test("a holder who left before due leaves the ready job owed by the lead", () =>
   records.set(first.rung, 10 * minute);
   assert.equal(nextBotRung(departed, records, 10 * minute), null);
 });
+
+test("a new live key does not replace the stable holder at rung 1", () => {
+  const reconnected = {
+    ...job,
+    state: "claimed",
+    claimedKeyEpoch: 1,
+    currentKeyEpoch: 2,
+  };
+  const records = new Map();
+  const first = nextBotRung(reconnected, records, 10 * minute);
+  assert.deepEqual(first, { rung: 1, target: "holder", dueAt: 10 * minute });
+  records.set(first.rung, 10 * minute);
+  assert.equal(nextBotRung(reconnected, records, 10 * minute), null);
+  assert.equal(records.size, 1);
+});
