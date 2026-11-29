@@ -286,13 +286,14 @@ export function newcomerDecisionWithHandoff(
         prNumbers.length === 1 &&
         prNumbers[0] === String(observedPr.number),
     );
+  const normalizedSha = sha?.toLowerCase();
   const duplicate =
     observedPr && prMatches && shaMatches && branchCommitKnown
       ? snapshot.priorHandoffs?.find(
           (earlier) =>
             earlier.number === observedPr.number &&
             fullSha.test(earlier.sha) &&
-            earlier.sha.toLowerCase() === sha.toLowerCase(),
+            earlier.sha.toLowerCase() === normalizedSha,
         )
       : undefined;
   const earlierAuthor = duplicate?.author.replace(/^@/, "");
@@ -334,7 +335,7 @@ export function newcomerDecisionWithHandoff(
       ? {
           duplicateHandoff: {
             number: duplicate.number,
-            shortSha: sha.slice(0, 7).toLowerCase(),
+            shortSha: duplicate.sha.slice(0, 7).toLowerCase(),
             earlierAuthor:
               earlierAuthor && /^[a-z][a-z0-9_-]{2,29}$/.test(earlierAuthor)
                 ? earlierAuthor
