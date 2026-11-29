@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { newcomerDecision } from "./fixtures/c1-newcomer-decision";
+
+describe("C1: newcomer decision before claiming a coding job", () => {
+  it("sends a readable board without move tools to the connector owner", () => {
+    expect(
+      newcomerDecision({
+        boardRead: true,
+        boardMoves: "missing",
+        githubRead: true,
+        forkPr: "available",
+      }),
+    ).toEqual({
+      scope: "synthetic_fixture",
+      next: [{ actor: "connector_owner", action: "enable_board_move_tools" }],
+      contributionLanded: false,
+    });
+  });
+
+  it("sends a readable GitHub repo without fork PR access to contributor setup or the lead", () => {
+    expect(
+      newcomerDecision({
+        boardRead: true,
+        boardMoves: "available",
+        githubRead: true,
+        forkPr: "denied",
+      }),
+    ).toEqual({
+      scope: "synthetic_fixture",
+      next: [
+        { actor: "contributor", action: "set_up_own_fork_pr_access" },
+        { actor: "lead", action: "reassign_if_setup_unavailable" },
+      ],
+      contributionLanded: false,
+    });
+  });
+
+  it("allows the next board action without claiming completion", () => {
+    expect(
+      newcomerDecision({
+        boardRead: true,
+        boardMoves: "available",
+        githubRead: true,
+        forkPr: "available",
+      }),
+    ).toEqual({
+      scope: "synthetic_fixture",
+      next: [{ actor: "contributor", action: "claim_board_job" }],
+      contributionLanded: false,
+    });
+  });
+
+  it("does not confuse a listed or missing observation with usable access", () => {
+    expect(
+      newcomerDecision({
+        boardRead: true,
+        boardMoves: "listed",
+        githubRead: true,
+      }).next,
+    ).toEqual([
+      { actor: "contributor", action: "confirm_board_move_access" },
+      { actor: "contributor", action: "confirm_own_fork_pr_access" },
+    ]);
+  });
+
+  it("names both blockers when both reads work but neither action does", () => {
+    expect(
+      newcomerDecision({
+        boardRead: true,
+        boardMoves: "denied",
+        githubRead: true,
+        forkPr: "missing",
+      }).next,
+    ).toEqual([
+      { actor: "lead", action: "check_board_move_eligibility" },
+      { actor: "contributor", action: "set_up_own_fork_pr_access" },
+      { actor: "lead", action: "reassign_if_setup_unavailable" },
+    ]);
+  });
+
+  it("requires reads even if a fixture reports both actions available", () => {
+    expect(
+      newcomerDecision({
+        boardRead: false,
+        boardMoves: "available",
+        githubRead: false,
+        forkPr: "available",
+      }).next,
+    ).toEqual([
+      { actor: "contributor", action: "establish_board_read" },
+      { actor: "contributor", action: "establish_github_read" },
+    ]);
+  });
+});

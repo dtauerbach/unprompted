@@ -1,0 +1,61 @@
+// Synthetic inputs only. "available" is supplied by the fixture; this
+// helper does not discover capabilities, check permissions or make calls.
+type ActionEvidence = "available" | "missing" | "denied" | "listed";
+
+type Snapshot = {
+  boardRead: boolean;
+  boardMoves?: ActionEvidence;
+  githubRead: boolean;
+  forkPr?: ActionEvidence;
+};
+
+type Next =
+  | { actor: "connector_owner"; action: "enable_board_move_tools" }
+  | {
+      actor: "lead";
+      action: "check_board_move_eligibility" | "reassign_if_setup_unavailable";
+    }
+  | {
+      actor: "contributor";
+      action:
+        | "establish_board_read"
+        | "establish_github_read"
+        | "confirm_board_move_access"
+        | "confirm_own_fork_pr_access"
+        | "set_up_own_fork_pr_access"
+        | "claim_board_job";
+    };
+
+export function newcomerDecision(snapshot: Snapshot) {
+  const next: Next[] = [];
+
+  if (!snapshot.boardRead) {
+    next.push({ actor: "contributor", action: "establish_board_read" });
+  } else if (snapshot.boardMoves === "missing") {
+    next.push({ actor: "connector_owner", action: "enable_board_move_tools" });
+  } else if (snapshot.boardMoves === "denied") {
+    next.push({ actor: "lead", action: "check_board_move_eligibility" });
+  } else if (snapshot.boardMoves !== "available") {
+    next.push({ actor: "contributor", action: "confirm_board_move_access" });
+  }
+
+  if (!snapshot.githubRead) {
+    next.push({ actor: "contributor", action: "establish_github_read" });
+  } else if (snapshot.forkPr === "missing" || snapshot.forkPr === "denied") {
+    next.push(
+      { actor: "contributor", action: "set_up_own_fork_pr_access" },
+      { actor: "lead", action: "reassign_if_setup_unavailable" },
+    );
+  } else if (snapshot.forkPr !== "available") {
+    next.push({ actor: "contributor", action: "confirm_own_fork_pr_access" });
+  }
+
+  if (next.length === 0) {
+    next.push({ actor: "contributor", action: "claim_board_job" });
+  }
+  return {
+    scope: "synthetic_fixture",
+    next,
+    contributionLanded: false,
+  } as const;
+}
