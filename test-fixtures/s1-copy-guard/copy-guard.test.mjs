@@ -30,3 +30,17 @@ test("rung 2 must explicitly offer a choice", () => {
 test("rung 2 cannot make helping mandatory elsewhere", () => {
   assert.ok(copyViolations("rung2", reviewedCopy.rung2 + " You must help.").includes("helping is not optional"));
 });
+
+test("both rung 1 variants pin the accepted wording", () => {
+  const accepted = "if it's still open after 15 minutes, someone else may be asked to look.";
+  assert.ok(reviewedCopy.rung1Holder.endsWith(accepted));
+  assert.ok(reviewedCopy.rung1Reviewer.endsWith(accepted));
+});
+
+test("rung 3 has no active fixture copy yet", () => {
+  assert.equal(Object.hasOwn(reviewedCopy, "rung3"), false);
+});
+
+test.skip("rung 3 copy guard: pending #254 and #257 and approved notice wording", () => {
+  assert.deepEqual(copyViolations("rung3", reviewedCopy.rung3), []);
+});
