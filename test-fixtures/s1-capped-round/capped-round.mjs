@@ -1,5 +1,5 @@
 // Normalized offline model of the locked SQL recheck, not a live clock.
-export function cappedRound({ due, recorded, available, allowWake }) {
+export function cappedRound({ due, recorded, available, allowWake, recordAtCap = false }) {
   const rows = new Map(recorded);
   const wakes = [];
   let capacity = available;
@@ -8,7 +8,12 @@ export function cappedRound({ due, recorded, available, allowWake }) {
     if (![1, 2].includes(row.rung)) continue;
     const id = JSON.stringify([row.job, row.rung]);
     if (rows.has(id)) continue;
-    // A waking candidate with no remaining budget is left pending.
+    // The optional policy is proposed; current main leaves a waking
+    // candidate pending when strictly out of budget.
+    if (row.target !== null && capacity <= 0 && recordAtCap && allowWake) {
+      rows.set(id, { ...row, target: null, woken: false });
+      continue;
+    }
     if (row.target !== null && (capacity <= 0 || !allowWake)) continue;
     const woken = row.target !== null;
     rows.set(id, { ...row, woken });

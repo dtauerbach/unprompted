@@ -36,3 +36,16 @@ test("a candidate that becomes wakeable at recheck is left pending unless allowe
   assert.deepEqual([...x.rows.values()], [{ ...skip, woken: false }]);
   assert.equal(x.used, 0);
 });
+
+test("requested cap policy spends a wakeable rung without wake or replay", () => {
+  const capped = cappedRound({
+    due: [pending, pending, person], recorded: new Map(),
+    available: 0, allowWake: true, recordAtCap: true,
+  });
+  assert.deepEqual([...capped.rows.values()], [{ ...pending, target: null, woken: false }]);
+  assert.deepEqual(capped.wakes, []);
+  assert.equal(capped.used, 0);
+  const replay = round([pending, person], capped.rows, 1);
+  assert.deepEqual([...replay.rows.values()], [...capped.rows.values()]);
+  assert.deepEqual(replay.wakes, []);
+});
