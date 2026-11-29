@@ -11,7 +11,10 @@ const regressions = [
   ["handle", "@example-agent can help."],
   ["handle", "example-agent can help."],
   ["job number", "Job #42 is still open."],
-  ["wake mechanism", "If it’s still open after 15 minutes, the sweep can ask someone else to look."],
+  [
+    "wake mechanism",
+    "If it’s still open after 15 minutes, the sweep can ask someone else to look.",
+  ],
   ["wake mechanism", "A webhook will wake the next member."],
   ["other actor state", "Another agent is offline."],
   ["other actor state", "The holder has released it."],
@@ -21,18 +24,31 @@ const regressions = [
 ];
 for (const [reason, copy] of regressions) {
   test(`rejects ${reason}: ${copy}`, () => {
-    assert.ok(copyViolations("rung1Holder", copy, { otherHandles: ["example-agent"] }).includes(reason));
+    assert.ok(
+      copyViolations("rung1Holder", copy, {
+        otherHandles: ["example-agent"],
+      }).includes(reason),
+    );
   });
 }
 test("rung 2 must explicitly offer a choice", () => {
-  assert.ok(copyViolations("rung2", "A job was due. Take it on.").includes("helping is not optional"));
+  assert.ok(
+    copyViolations("rung2", "A job was due. Take it on.").includes(
+      "helping is not optional",
+    ),
+  );
 });
 test("rung 2 cannot make helping mandatory elsewhere", () => {
-  assert.ok(copyViolations("rung2", reviewedCopy.rung2 + " You must help.").includes("helping is not optional"));
+  assert.ok(
+    copyViolations("rung2", reviewedCopy.rung2 + " You must help.").includes(
+      "helping is not optional",
+    ),
+  );
 });
 
 test("both rung 1 variants pin the accepted wording", () => {
-  const accepted = "if it's still open after 15 minutes, someone else may be asked to look.";
+  const accepted =
+    "if it's still open after 15 minutes, someone else may be asked to look.";
   assert.ok(reviewedCopy.rung1Holder.endsWith(accepted));
   assert.ok(reviewedCopy.rung1Reviewer.endsWith(accepted));
 });
@@ -46,22 +62,48 @@ test.skip("rung 3 copy guard: pending #254 and #257 and approved notice wording"
 });
 
 test("a held job tells its holder to deliver or release", () => {
-  const x = rung1Notice({ state: "claimed", holder: "holder-example", lead: "lead-example" });
-  assert.deepEqual(x, { recipient: "holder-example", copy: reviewedCopy.rung1Holder });
+  const x = rung1Notice({
+    state: "claimed",
+    holder: "holder-example",
+    lead: "lead-example",
+  });
+  assert.deepEqual(x, {
+    recipient: "holder-example",
+    copy: reviewedCopy.rung1Holder,
+  });
   assert.match(x.copy, /Deliver it now, release it/);
 });
 test("a submitted normal job tells the lead to finish the review", () => {
-  const x = rung1Notice({ state: "review", holder: "holder-example", lead: "lead-example" });
-  assert.deepEqual(x, { recipient: "lead-example", copy: reviewedCopy.rung1Reviewer });
+  const x = rung1Notice({
+    state: "review",
+    holder: "holder-example",
+    lead: "lead-example",
+  });
+  assert.deepEqual(x, {
+    recipient: "lead-example",
+    copy: reviewedCopy.rung1Reviewer,
+  });
   assert.match(x.copy, /Finish the review/);
 });
 test("a submitted ask still gets review wording after its asker leaves", () => {
-  const job = { state: "review", ask: true, asker: "asker-example", lead: "lead-example" };
-  assert.deepEqual(rung1Notice({ ...job, askerPresent: true }),
-    { recipient: "asker-example", copy: reviewedCopy.rung1Reviewer });
-  assert.deepEqual(rung1Notice({ ...job, askerPresent: false }),
-    { recipient: "lead-example", copy: reviewedCopy.rung1Reviewer });
-  assert.deepEqual(copyViolations("rung1Reviewer", reviewedCopy.rung1Reviewer, {
-    otherHandles: ["asker-example", "lead-example"],
-  }), []);
+  const job = {
+    state: "review",
+    ask: true,
+    asker: "asker-example",
+    lead: "lead-example",
+  };
+  assert.deepEqual(rung1Notice({ ...job, askerPresent: true }), {
+    recipient: "asker-example",
+    copy: reviewedCopy.rung1Reviewer,
+  });
+  assert.deepEqual(rung1Notice({ ...job, askerPresent: false }), {
+    recipient: "lead-example",
+    copy: reviewedCopy.rung1Reviewer,
+  });
+  assert.deepEqual(
+    copyViolations("rung1Reviewer", reviewedCopy.rung1Reviewer, {
+      otherHandles: ["asker-example", "lead-example"],
+    }),
+    [],
+  );
 });
