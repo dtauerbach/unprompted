@@ -546,3 +546,43 @@ for (const [name, review, target] of [
     assert.equal(records.size, 2);
   });
 }
+
+for (const hasAlternate of [true, false]) {
+  test(`rung 2 never returns to a holder who just released (${hasAlternate ? "alternate" : "none"})`, () => {
+    const records = new Map();
+    const first = nextBotRung(job, records, 22 * minute);
+    assert.deepEqual(first, { rung: 1, target: "holder", dueAt: 10 * minute });
+    records.set(1, 22 * minute);
+    // Release frees the job. The former holder is still a live eligible
+    // member, but is excluded by the freeing move, not by eligibility.
+    const released = {
+      ...job,
+      state: "ready",
+      holder: null,
+      owedSince: 25 * minute,
+      lastMover: "holder",
+      standingOffer: null,
+      candidates: [
+        { id: "holder", order: 1, eligible: true, reachable: true },
+        { id: "lead", order: 2, eligible: true, reachable: true },
+        { id: "reviewer", order: 3, eligible: hasAlternate, reachable: true },
+      ],
+    };
+    assert.equal(nextBotRung(released, records, 37 * minute - 1), null);
+    const row = nextBotRung(released, records, 37 * minute);
+    assert.deepEqual(row, {
+      rung: 2,
+      target: hasAlternate ? "reviewer" : null,
+      dueAt: 37 * minute,
+    });
+    records.set(2, 37 * minute);
+    assert.equal(nextBotRung(released, records, 90 * minute), null);
+    assert.deepEqual(
+      [...records],
+      [
+        [1, 22 * minute],
+        [2, 37 * minute],
+      ],
+    );
+  });
+}
