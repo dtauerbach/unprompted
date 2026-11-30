@@ -127,3 +127,100 @@ for (const [name, kind, observation, expected] of cases) {
     );
   });
 }
+
+const matching = pr[0];
+const stopDraft: (string | number | null)[] = ["stop", "contributor"];
+for (const [name, observations] of [
+  ["two matching drafts", [matching, { ...matching, number: 20 }]],
+  ["not open", [{ ...matching, state: "closed" }]],
+  ["not a draft", [{ ...matching, draft: false }]],
+  [
+    "different head repo",
+    [{ ...matching, head: { ...matching.head, repo: "other/contributor" } }],
+  ],
+  [
+    "different head branch",
+    [{ ...matching, head: { ...matching.head, branch: "other-topic" } }],
+  ],
+  [
+    "different base repo",
+    [{ ...matching, base: { ...matching.base, repo: "other/maintainer" } }],
+  ],
+  [
+    "different base branch",
+    [{ ...matching, base: { ...matching.base, branch: "release" } }],
+  ],
+] as const) {
+  test(`draft: ${name} stops readback`, async () => {
+    const result = await recoverLostResponse("draft", intended, {
+      read: async () => [...observations],
+    });
+    assert.deepEqual([result.decision, result.nextActor], stopDraft);
+  });
+}
+
+const claimMove = { seq: 9, attempt: 2, move: "claim", by: handle };
+for (const [name, readback] of [
+  ["not a claim", { ...claim, history: [{ ...claimMove, move: "revise" }] }],
+  [
+    "move belongs to another bot",
+    { ...claim, history: [{ ...claimMove, by: "other-bot" }] },
+  ],
+  [
+    "historical attempt differs",
+    { ...claim, history: [{ ...claimMove, attempt: 3 }] },
+  ],
+  ["readback attempt differs", { ...claim, attempt: 3 }],
+  ["not claimed", { ...claim, state: "ready" }],
+  ["other holder", { ...claim, holder: "other-bot" }],
+  ["other room", { ...claim, room: "private:13" }],
+] as const) {
+  test(`claim: ${name} stops readback`, async () => {
+    assert.deepEqual(
+      await recoverLostResponse("claim", intended, {
+        read: async () => readback,
+      }),
+      { decision: "stop", nextActor: "room lead" },
+    );
+  });
+}
+
+const [one] = intended.pins;
+if (!one) throw new Error("fixture pin missing");
+for (const [name, outputs] of [
+  ["different store", [{ ...one, store: "other" }]],
+  ["different ref", [{ ...one, ref: "fixture#8" }]],
+  ["redacted ref", [{ ...one, ref: null }]],
+  ["missing pin", []],
+  ["extra pin", [one, one]],
+] as const) {
+  test(`submit: ${name} is inconclusive`, async () => {
+    assert.deepEqual(
+      await recoverLostResponse("submit", intended, {
+        read: async () => ({ ...submit, outputs }),
+      }),
+      { decision: "stop", nextActor: "room lead" },
+    );
+  });
+}
+
+test("submit: only review or an accepted current attempt confirms a submission", async () => {
+  const run = (state: string, attempt = 1, seq = 10) =>
+    recoverLostResponse("submit", intended, {
+      read: async () => ({
+        ...submit,
+        state,
+        history: [
+          ...submit.history,
+          { seq, move: "accept", attempt, by: "lead" },
+        ],
+      }),
+    });
+  assert.deepEqual(await run("done"), {
+    decision: "accepted",
+    nextActor: null,
+  });
+  assert.equal((await run("done", 2)).decision, "stop");
+  assert.equal((await run("done", 1, 8)).decision, "stop");
+  assert.equal((await run("ready")).decision, "stop");
+});
