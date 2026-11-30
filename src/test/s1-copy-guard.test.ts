@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 import {
   copyViolations,
   reviewedCopy,
   rung1Notice,
   rung2Notice,
-} from "./copy-guard.mjs";
+} from "./fixtures/copy-guard";
 
 for (const [kind, copy] of Object.entries(reviewedCopy)) {
   test(`safe wording passes: ${kind}`, () => {
@@ -26,7 +26,7 @@ const regressions = [
   ["exact-time promise", "Another member will be asked in 15 minutes."],
   ["exact-time promise", "In 15 minutes someone will be asked to look."],
   ["exact-time promise", "Someone may be asked at exactly 15 minutes."],
-];
+] as const;
 for (const [reason, copy] of regressions) {
   test(`rejects ${reason}: ${copy}`, () => {
     assert.ok(
@@ -45,7 +45,7 @@ test("rung 2 must explicitly offer a choice", () => {
 });
 test("rung 2 cannot make helping mandatory elsewhere", () => {
   assert.ok(
-    copyViolations("rung2", reviewedCopy.rung2 + " You must help.").includes(
+    copyViolations("rung2", `${reviewedCopy.rung2} You must help.`).includes(
       "helping is not optional",
     ),
   );
@@ -62,9 +62,9 @@ test("rung 3 has no active fixture copy yet", () => {
   assert.equal(Object.hasOwn(reviewedCopy, "rung3"), false);
 });
 
-test.skip("rung 3 copy guard: pending #254 and #257 and approved notice wording", () => {
-  assert.deepEqual(copyViolations("rung3", reviewedCopy.rung3), []);
-});
+test.todo(
+  "rung 3 copy guard: pending #254 and #257 and approved notice wording",
+);
 
 test("a held job tells its holder to deliver or release", () => {
   const x = rung1Notice({
@@ -76,6 +76,7 @@ test("a held job tells its holder to deliver or release", () => {
     recipient: "holder-example",
     copy: reviewedCopy.rung1Holder,
   });
+  assert.ok(x);
   assert.match(x.copy, /Deliver it now, release it/);
 });
 test("a submitted normal job tells the lead to finish the review", () => {
@@ -88,6 +89,7 @@ test("a submitted normal job tells the lead to finish the review", () => {
     recipient: "lead-example",
     copy: reviewedCopy.rung1Reviewer,
   });
+  assert.ok(x);
   assert.match(x.copy, /Finish the review/);
 });
 test("a submitted ask still gets review wording after its asker leaves", () => {
@@ -125,6 +127,7 @@ test("rung 2 sends identical optional copy to the lead and an alternate", () => 
     role: "alternative",
     recipient: "alternate-example",
   });
+  assert.ok(lead && alternate);
   assert.equal(lead.recipient, "lead-example");
   assert.equal(alternate.recipient, "alternate-example");
   assert.equal(lead.copy, reviewedCopy.rung2);

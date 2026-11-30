@@ -8,7 +8,11 @@ export const reviewedCopy = {
     "A member's job was due at [due time] and is still open. You may take it on, or leave it — nothing is expected if you can't help. If it stays unanswered, the job stays open until it is delivered or released.",
 };
 
-export function copyViolations(kind, text, { otherHandles = [] } = {}) {
+export function copyViolations(
+  kind: string,
+  text: string,
+  { otherHandles = [] }: { otherHandles?: readonly string[] } = {},
+) {
   const issues = [];
   const normalized = text.toLowerCase();
   if (
@@ -55,7 +59,15 @@ export function copyViolations(kind, text, { otherHandles = [] } = {}) {
 }
 
 // Two rung-1 variants only. Recipient is a separate field, never part of copy.
-export function rung1Notice(job) {
+export function rung1Notice(job: {
+  state: string;
+  holder?: string;
+  lead?: string;
+  ask?: boolean;
+  askerPresent?: boolean;
+  askerFrozen?: boolean;
+  asker?: string;
+}) {
   if (job.state === "claimed" && job.holder) {
     return { recipient: job.holder, copy: reviewedCopy.rung1Holder };
   }
@@ -68,7 +80,9 @@ export function rung1Notice(job) {
 }
 
 // Both escalation targets receive the same optional invitation.
-export function rung2Notice(target) {
+export function rung2Notice(
+  target: { recipient?: string; [key: string]: unknown } | null,
+) {
   return target?.recipient
     ? { recipient: target.recipient, copy: reviewedCopy.rung2 }
     : null;
