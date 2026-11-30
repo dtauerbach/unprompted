@@ -1,27 +1,33 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import { test } from "vitest";
 
 // Never execute prose. Pass CONTRIBUTING_FILE to check a proposed revision.
-function npmScriptReferences(markdown) {
+function npmScriptReferences(markdown: string) {
   const references = [];
   for (const line of markdown.split(/\r?\n/)) {
     for (const m of line.matchAll(
       /(^|[^\w/@.-])npm[ \t]+(?:(?:run(?:-script)?)(?:[ \t]+--(?:silent|if-present))*[ \t]+(["']?)([\w:-]+)\2|(test|start|stop|restart|t)(?![\w:-]))/g,
     )) {
-      references.push(m[3] ?? (m[4] === "t" ? "test" : m[4]));
+      const name = m[3] ?? (m[4] === "t" ? "test" : m[4]);
+      if (name) references.push(name);
     }
   }
   return [...new Set(references)];
 }
 
-function missingScripts(markdown, packageJson) {
-  return npmScriptReferences(markdown).filter(
-    (name) =>
+function missingScripts(
+  markdown: string,
+  packageJson: { scripts?: Record<string, unknown> },
+) {
+  return npmScriptReferences(markdown).filter((name) => {
+    const command = packageJson.scripts?.[name];
+    return (
       !Object.hasOwn(packageJson.scripts ?? {}, name) ||
-      typeof packageJson.scripts[name] !== "string" ||
-      packageJson.scripts[name].trim() === "",
-  );
+      typeof command !== "string" ||
+      command.trim() === ""
+    );
+  });
 }
 
 const doc = readFileSync(
