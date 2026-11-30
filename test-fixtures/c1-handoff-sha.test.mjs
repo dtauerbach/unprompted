@@ -51,3 +51,24 @@ for (const sha of ["b".repeat(40), head.slice(0, 7), undefined]) {
     );
   });
 }
+
+test("equal strings do not prove the revision unless both are full hex", () => {
+  for (const malformed of [head.slice(0, 39), `${head}a`, "g".repeat(40)]) {
+    const x = newcomerDecisionWithHandoff(
+      snapshot,
+      { ...draft, SHA: malformed },
+      parseHandoffFields,
+      undefined,
+      malformed,
+    );
+    assert.equal(x.handoffReady, false, malformed);
+    assert.deepEqual(x.handoffIssue, {
+      field: "SHA",
+      nextActor: "contributor",
+    });
+    assert.equal(
+      x.next.some((item) => item.action === "claim_board_job"),
+      false,
+    );
+  }
+});
