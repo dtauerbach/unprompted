@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { recoverLostResponse } from "./lost-response.mjs";
+import { test } from "vitest";
+import { recoverLostResponse } from "./fixtures/lost-response";
 
 const room = "private:12";
 const handle = "contributor-example";
@@ -26,7 +26,15 @@ const claim = {
   leaseUntil: "2026-01-01T00:10:00Z",
   history: [{ seq: 9, attempt: 2, move: "claim", by: handle }],
 };
-const pr = [
+const pr: [
+  {
+    number: number;
+    draft: boolean;
+    state: string;
+    head: typeof intended.head;
+    base: typeof intended.base;
+  },
+] = [
   {
     number: 19,
     draft: true,
@@ -43,7 +51,12 @@ const submit = {
   history: [{ seq: 9, attempt: 1, move: "submit", by: handle }],
 };
 
-const cases = [
+const cases: [
+  string,
+  Parameters<typeof recoverLostResponse>[0],
+  Awaited<ReturnType<Parameters<typeof recoverLostResponse>[2]["read"]>>,
+  (string | number | null)[],
+][] = [
   ["claim: exact readback", "claim", claim, ["continue", null]],
   [
     "claim: expired lease",
@@ -88,7 +101,7 @@ const cases = [
 
 for (const [name, kind, observation, expected] of cases) {
   test(name, async () => {
-    const calls = [];
+    const calls: unknown[][] = [];
     const result = await recoverLostResponse(kind, intended, {
       read: async (target) => {
         calls.push(["read", target]);

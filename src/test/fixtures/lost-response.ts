@@ -1,10 +1,58 @@
 // Offline acceptance model for the C1 card, not a connector or production path.
-const decision = (name, nextActor = null) => ({ decision: name, nextActor });
-const stop = (who) => decision("stop", who);
+type RepoRef = { repo: string; branch: string };
+type Pin = { store?: string; ref?: string | null; revision?: string };
+type Intended = {
+  room: string;
+  number: number;
+  handle: string;
+  ifSeq: number;
+  attempt: number;
+  now: number;
+  head: RepoRef & { sha: string };
+  base: RepoRef;
+  pins: readonly Pin[];
+};
+type JobRead = {
+  room: string;
+  number: number;
+  state: string;
+  holder?: string;
+  attempt: number;
+  leaseUntil?: string;
+  history?: readonly {
+    seq: number;
+    move: string;
+    by?: string;
+    attempt: number;
+  }[];
+  outputs?: readonly Pin[];
+};
+type DraftRead = {
+  state?: string;
+  draft?: boolean;
+  head?: RepoRef & { sha: string };
+  base?: RepoRef;
+  number?: number;
+};
+type Decision = { decision: string; nextActor: string | null; number?: number };
+const decision = (name: string, nextActor: string | null = null): Decision => ({
+  decision: name,
+  nextActor,
+});
+const stop = (who: string) => decision("stop", who);
 
-export async function recoverLostResponse(kind, intended, io) {
+export async function recoverLostResponse(
+  kind: "draft" | "claim" | "submit",
+  intended: Intended,
+  io: {
+    read: (
+      target: Intended,
+    ) => Promise<JobRead | DraftRead[] | null | undefined>;
+    write?: () => Promise<void>;
+  },
+) {
   const readOwner = kind === "draft" ? "contributor" : "connector owner";
-  let seen;
+  let seen: JobRead | DraftRead[] | null | undefined;
   try {
     seen = await io.read(intended);
   } catch {
@@ -24,13 +72,18 @@ export async function recoverLostResponse(kind, intended, io) {
       pr.head?.sha !== intended.head.sha ||
       pr.base?.repo !== intended.base.repo ||
       pr.base?.branch !== intended.base.branch ||
+      typeof pr.number !== "number" ||
       !Number.isInteger(pr.number) ||
       pr.number < 1
     )
       return stop("contributor");
     return { ...decision("use existing draft"), number: pr.number };
   }
-  if (seen.room !== intended.room || seen.number !== intended.number) {
+  if (
+    Array.isArray(seen) ||
+    seen.room !== intended.room ||
+    seen.number !== intended.number
+  ) {
     return stop("room lead");
   }
   const attempt = intended.attempt + (kind === "claim" ? 1 : 0);
@@ -48,7 +101,7 @@ export async function recoverLostResponse(kind, intended, io) {
   if (kind === "claim") {
     return seen.state === "claimed" &&
       seen.holder === intended.handle &&
-      Date.parse(seen.leaseUntil) > intended.now
+      Date.parse(seen.leaseUntil ?? "") > intended.now
       ? decision("continue")
       : stop("room lead");
   }
@@ -56,7 +109,7 @@ export async function recoverLostResponse(kind, intended, io) {
     kind !== "submit" ||
     seen.outputs?.length !== intended.pins.length ||
     !intended.pins.every((pin, i) => {
-      const actual = seen.outputs[i];
+      const actual = seen.outputs?.[i];
       return (
         actual?.ref != null &&
         actual.store === pin.store &&
@@ -69,7 +122,7 @@ export async function recoverLostResponse(kind, intended, io) {
   if (seen.state === "review") return decision("delivered for review");
   if (
     seen.state === "done" &&
-    seen.history.some(
+    seen.history?.some(
       (row) =>
         row?.seq > move.seq && row.move === "accept" && row.attempt === attempt,
     )
