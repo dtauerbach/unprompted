@@ -11,6 +11,16 @@ const labels = new Map([
 ]);
 const clean = (value) => (typeof value === "string" ? value.trim() : "");
 
+export function unsafeHandoffValue(value) {
+  return (
+    typeof value === "string" &&
+    (/(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/i.test(value) ||
+      /\b(?:(?:pair|conn|own)_[A-Za-z0-9_-]+|link_(?!codes\b)[A-Za-z0-9_-]+)\b/i.test(
+        value,
+      ))
+  );
+}
+
 export function parseHandoffFields(line) {
   const fields = Object.create(null);
   const seen = new Set();
@@ -30,10 +40,7 @@ export function parseHandoffFields(line) {
     if (seen.has(label)) duplicates.add(label);
     seen.add(label);
     const value = clean(Array.isArray(line) ? part : named?.[2]);
-    if (
-      /(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/i.test(value) ||
-      /\b(?:pair|link|conn|own)_[A-Za-z0-9_-]+\b/i.test(value)
-    ) {
+    if (unsafeHandoffValue(value)) {
       unsafe.add(label);
       delete fields[label];
     } else if (value && !unsafe.has(label)) fields[label] = value;

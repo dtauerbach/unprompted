@@ -1,4 +1,4 @@
-import { parseHandoffFields } from "./handoff-line.mjs";
+import { parseHandoffFields, unsafeHandoffValue } from "./handoff-line.mjs";
 
 // Offline sprint record from normalized handoff and Friction lines plus
 // separately verified merge receipts. No network or live sprint input.
@@ -7,9 +7,13 @@ const hash = /^[0-9a-f]{40}$/i;
 const repo = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i;
 const scopes = new Set(["contribution", "fixture"]);
 const field = (s) => s.trim();
-const sane = (s) => typeof s === "string" && s.length > 0 && s.length <= 240;
+const sane = (s) =>
+  typeof s === "string" &&
+  s.length > 0 &&
+  s.length <= 240 &&
+  !unsafeHandoffValue(s);
 const blockerKind = /^(?:[a-z][a-z0-9-]{0,31})$/;
-const idFor = (r, n) => r.toLowerCase() + "#" + n;
+const idFor = (r, n) => `${r.toLowerCase()}#${n}`;
 const memberHandle = (s) => {
   if (typeof s !== "string") return null;
   const handle = s.trim().replace(/^@/, "");
@@ -26,7 +30,9 @@ const insideRepo = (file) =>
   !file.split("/").some((part) => part === "." || part === "..");
 function pastedChecks(pasted) {
   const byPr = new Map();
+  let ignored = 0;
   for (const line of pasted.split(/\r?\n/)) {
+    if (!line.trim()) continue;
     const [
       label,
       repository,
@@ -45,8 +51,10 @@ function pastedChecks(pasted) {
       !hash.test(head) ||
       !["success", "failure", "pending"].includes(state) ||
       (runId !== undefined && !positive.test(runId))
-    )
+    ) {
+      ignored++;
       continue;
+    }
     const id = idFor(repository, number);
     if (!byPr.has(id)) byPr.set(id, new Map());
     const fails = failureTag?.startsWith("files:")
@@ -57,7 +65,7 @@ function pastedChecks(pasted) {
       : [];
     byPr.get(id).set(head.toLowerCase(), { state, runId, failingFiles });
   }
-  return byPr;
+  return { byPr, ignored };
 }
 
 export function sprintDayRecord(
@@ -76,7 +84,17 @@ export function sprintDayRecord(
     roomMemberHandles = [],
   } = {},
 ) {
-  const checks = pastedChecks(ciLines);
+  const { byPr: checks, ignored: ciIgnored } = pastedChecks(ciLines);
+  const validReceipts = mergeReceipts.filter(
+    (r) =>
+      r &&
+      typeof r.repo === "string" &&
+      repo.test(r.repo) &&
+      positive.test(r.number) &&
+      typeof r.head === "string" &&
+      hash.test(r.head),
+  );
+  const newestByPr = new Map();
   const endAt = Date.parse(recordEnd);
   const byPr = new Map();
   const memberStats = new Map(
@@ -91,7 +109,7 @@ export function sprintDayRecord(
   const claims = new Map();
   const deliveredClaims = new Set();
   const claimKey = (job, claimant) => JSON.stringify([job, claimant]);
-  let ignoredLines = 0;
+  let ignoredLines = ciIgnored;
   const trackFor = (job) => {
     const tag = jobTags.get(job);
     return knownTracks.has(tag) ? tag : "unclassified";
@@ -104,9 +122,14 @@ export function sprintDayRecord(
       next,
     });
   for (const line of lines) {
+    if (typeof line !== "string") {
+      ignoredLines++;
+      continue;
+    }
     const [first, ...rest] = line.split("|").map(field);
     if (first === "Claim:") {
-      const [source, job, claimant] = rest;
+      const [source, job, rawClaimant] = rest;
+      const claimant = memberHandle(rawClaimant);
       if (
         rest.length !== 3 ||
         !sources.has(source) ||
@@ -170,7 +193,7 @@ export function sprintDayRecord(
     let handoffAuthor;
     if (rest.length === 10) {
       const job = /^job:([1-9]\d*)$/.exec(jobTag)?.[1];
-      const claimant = /^by:(.+)$/.exec(actorTag)?.[1]?.trim();
+      const claimant = memberHandle(/^by:(.+)$/.exec(actorTag)?.[1]);
       const source = /^via:(room|board)$/.exec(sourceTag)?.[1];
       if (!job || !sane(claimant) || !sources.has(source)) {
         ignoredLines++;
@@ -216,7 +239,7 @@ export function sprintDayRecord(
       ignoredLines++;
       continue;
     }
-    if (claim && claims.has(claim)) deliveredClaims.add(claim);
+    if (claim) deliveredClaims.add(claim);
     const id = idFor(repository, number);
     if (sprintJob) {
       const handoffs = byJob.get(sprintJob) ?? new Set();
@@ -236,28 +259,40 @@ export function sprintDayRecord(
     }
     const key = JSON.stringify([id, head, scope]);
     const prior = seenHandoffs.get(key);
-    if (prior) {
-      if (prior.change !== change) {
-        addFriction(
-          "conflicting-change",
-          `${id}: conflicting change fields at ${prior.handedAt ?? "unknown time"} and ${handedAt ?? "unknown time"}`,
-          "handoff author",
-          trackFor(sprintJob),
-        );
-      }
+    if (prior && prior.change !== change) {
+      addFriction(
+        "conflicting-change",
+        `${id}: conflicting change fields at ${prior.handedAt ?? "unknown time"} and ${handedAt ?? "unknown time"}`,
+        "handoff author",
+        trackFor(sprintJob),
+      );
       continue;
     }
-    seenHandoffs.set(key, { change, handedAt });
+    if (!prior) seenHandoffs.set(key, { change, handedAt });
     const trail = handoffHistory.get(id) ?? new Map();
-    if (!trail.has(head)) trail.set(head, handedAt);
+    if (!trail.has(head) || Date.parse(handedAt) < Date.parse(trail.get(head)))
+      trail.set(head, handedAt);
     handoffHistory.set(id, trail);
     const older = byPr.get(id);
+    const at = Date.parse(handedAt);
+    const priorAt = newestByPr.get(id);
+    const bothStamped = Number.isFinite(priorAt) && Number.isFinite(at);
+    const oldReplay = prior && older?.sha !== head && !bothStamped;
+    if (older && (oldReplay || (bothStamped && at < priorAt))) {
+      if (older.sha !== head && !older.supersededHeads.includes(head))
+        older.supersededHeads.push(head);
+      older.classificationConflict ||= older.scope !== scope;
+      continue;
+    }
+    newestByPr.set(id, at);
     byPr.set(id, {
       id,
       sha: head,
       track: trackFor(sprintJob),
       supersededHeads: older
-        ? [...older.supersededHeads, ...(older.sha === head ? [] : [older.sha])]
+        ? [...new Set([...older.supersededHeads, older.sha])].filter(
+            (h) => h !== head,
+          )
         : [],
       scope,
       change,
@@ -337,7 +372,7 @@ export function sprintDayRecord(
         : item.scope === "fixture"
           ? "fixture only"
           : "awaiting verified merge";
-    const matches = mergeReceipts.filter(
+    const matches = validReceipts.filter(
       (r) => idFor(r.repo, r.number) === item.id,
     );
     const merged =
@@ -423,7 +458,7 @@ export function sprintDayRecord(
     if (why)
       addFriction(
         "merge-evidence",
-        item.id + ": " + why,
+        `${item.id}: ${why}`,
         item.next,
         item.track,
       );
@@ -442,12 +477,16 @@ export function sprintDayRecord(
     group.nextActors.add(next);
     groups.set(key, group);
   }
-  const waits = reviewWaits(waitLines, recordEnd);
+  const { rows: waits, ignored: waitIgnored } = reviewWaits(
+    waitLines,
+    recordEnd,
+  );
+  ignoredLines += waitIgnored;
   const memberWaits = waits.filter(({ member }) => member !== "person");
   const personWaits = waits.filter(({ member }) => member === "person");
   // Audit verified merges separately from whether the handoff counts as landed.
   const exactReceipts = new Map();
-  for (const receipt of mergeReceipts) {
+  for (const receipt of validReceipts) {
     if (
       !repo.test(receipt.repo) ||
       !positive.test(receipt.number) ||
@@ -505,7 +544,7 @@ export function sprintDayRecord(
           : Math.floor((endAt - latest) / 60_000),
       status: heads.size ? "handoff" : "no handoff",
     })),
-    stillBlocked: [...byPr.values()]
+    stillBlocked: handoffs
       .filter(({ blocker }) => blocker.toLowerCase() !== "none")
       .map(({ id, sha, blocker, next }) => ({
         id,
@@ -685,10 +724,11 @@ export function validateDaySummary(record, presented = record.summaryByTrack) {
 
 function reviewWaits(pasted, recordEnd) {
   const end = Date.parse(recordEnd);
-  if (!Number.isFinite(end)) return [];
+  let ignored = 0;
   const handoffs = new Map();
   const replies = new Map();
   for (const line of pasted.split(/\r?\n/)) {
+    if (!line.trim()) continue;
     const [kind, id, actor, at, ...extra] = line.split("|").map(field);
     if (
       !["Wait handoff:", "Wait reply:"].includes(kind) ||
@@ -697,10 +737,16 @@ function reviewWaits(pasted, recordEnd) {
       !sane(actor) ||
       actor === "none" ||
       !at?.endsWith("Z")
-    )
+    ) {
+      ignored++;
       continue;
+    }
     const stamp = Date.parse(at);
-    if (!Number.isFinite(stamp) || stamp > end) continue;
+    if (!Number.isFinite(stamp)) {
+      ignored++;
+      continue;
+    }
+    if (!Number.isFinite(end) || stamp > end) continue;
     if (kind === "Wait handoff:") {
       if (!handoffs.has(id) || handoffs.get(id).stamp > stamp)
         handoffs.set(id, { actor, stamp });
@@ -710,7 +756,7 @@ function reviewWaits(pasted, recordEnd) {
       replies.set(id, list);
     }
   }
-  return [...handoffs.entries()]
+  const rows = [...handoffs.entries()]
     .flatMap(([handoffId, { actor, stamp }]) => {
       const answeredAt = (replies.get(handoffId) ?? [])
         .filter((r) => r.actor === actor && r.stamp >= stamp)
@@ -729,4 +775,5 @@ function reviewWaits(pasted, recordEnd) {
         : [];
     })
     .sort((a, b) => Number(a.handoffId) - Number(b.handoffId));
+  return { rows, ignored };
 }

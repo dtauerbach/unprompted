@@ -754,7 +754,7 @@ test("release counts use only known reason codes, once per in-window episode", (
     releaseReason,
   });
   const first = release(42, "missing_input");
-  const record = sprintDayRecord("", [], {
+  const record = sprintDayRecord([], [], {
     recordStart: at("14:00"),
     recordEnd: at("16:00"),
     claimEpisodes: [
@@ -776,5 +776,129 @@ test("release counts use only known reason codes, once per in-window episode", (
     { reason: "missing_input", count: 2 },
     { reason: "prefer_not_to_say", count: 1 },
   ]);
-  assert.deepEqual(sprintDayRecord("", []).releasesByReason, []);
+  assert.deepEqual(sprintDayRecord([], []).releasesByReason, []);
+});
+
+test("a newer same-head handoff clears the blocker even in shuffled input", () => {
+  const first = line("contribution").replace(
+    "| none | review lead",
+    "| waiting for review | lead",
+  );
+  const latest = line("contribution").replace("review lead", "builder");
+  const x = sprintDayRecord(
+    [
+      `${latest} | at:2026-11-30T12:30:00Z`,
+      `${first} | at:2026-11-30T12:00:00Z`,
+    ],
+    [],
+  );
+  assert.deepEqual(x.stillBlocked, []);
+  assert.equal(x.reviewQueue[0]?.next, "builder");
+});
+
+test("a verified contribution no longer counts as blocked", () => {
+  const x = sprintDayRecord(
+    [line("contribution").replace("| none |", "| waiting |")],
+    [merge()],
+  );
+  assert.equal(x.landed.length, 1);
+  assert.deepEqual(x.stillBlocked, []);
+});
+
+test("claim is credited regardless of order or leading @", () => {
+  const x = sprintDayRecord(
+    [
+      `${line("contribution")} | job:7 | by:builder | via:board`,
+      "Claim: | board | 7 | @builder",
+    ],
+    [],
+  );
+  assert.deepEqual(x.friction, []);
+});
+
+test("refuses raw URL/code in friction, claim and wait actors without leaking them", () => {
+  const unsafe = "https://example.invalid/private-friction";
+  const code = "pair_fixturesample";
+  const x = sprintDayRecord(
+    [
+      `Friction: ${unsafe} | Next: builder`,
+      `Friction: unavailable | Next: ${code}`,
+      `Claim: | board | 7 | ${code}`,
+      line("contribution").replace("| docs |", "| link_codes docs |"),
+    ],
+    [null, {}],
+    {
+      waitLines: `Wait handoff: | 8 | ${unsafe} | 2026-11-30T12:00:00Z`,
+      ciLines: "CI: | malformed",
+      recordEnd: "2026-11-30T13:00:00Z",
+    },
+  );
+  assert.equal(x.handoffs.length, 1);
+  assert.equal(x.ignoredLines, 5);
+  assert.doesNotMatch(JSON.stringify(x), /private-friction|fixturesample/);
+});
+
+test("timestamps, not source order, select the latest head and invalid stamps are ignored", () => {
+  const x = sprintDayRecord(
+    [
+      `${line("contribution", 7, newer)} | at:2026-11-30T12:30:00Z`,
+      `${line("contribution")} | at:2026-11-30T12:00:00Z`,
+      `${line("contribution", 8)} | at:not-a-dateZ`,
+    ],
+    [merge({ head: newer })],
+  );
+  assert.equal(x.ignoredLines, 1);
+  assert.equal(x.landed[0]?.sha, newer);
+});
+
+test("same-head blocker gets replaced in chronological input and wrong-scope receipt never lands", () => {
+  const first = line("contribution").replace("| none |", "| waiting |");
+  const x = sprintDayRecord(
+    [first, line("contribution")],
+    [merge({ scope: "fixture" })],
+  );
+  assert.deepEqual(x.landed, []);
+  assert.deepEqual(x.stillBlocked, []);
+});
+
+test("invalid changed-file path cannot prove a red test unrelated", () => {
+  const x = sprintDayRecord([line("contribution")], [], {
+    ciLines: `CI: | upstream/project | 7 | ${sha} | failure | 99 | files:src/test/sample.test.ts`,
+    changedFilesByHead: new Map([
+      [`upstream/project#7@${sha}`, ["../invalid.ts"]],
+    ]),
+  });
+  assert.deepEqual(x.redOutsideChange, []);
+});
+
+test("pre-claim release and zero-length lease are not valid observations", () => {
+  const claimedAt = "2026-11-30T12:10:00Z";
+  const x = sprintDayRecord([], [], {
+    recordStart: "2026-11-30T12:00:00Z",
+    recordEnd: "2026-11-30T13:00:00Z",
+    claimEpisodes: [
+      {
+        job: 7,
+        holder: "builder",
+        claimedAt,
+        leaseUntil: claimedAt,
+        releasedAt: null,
+        submittedAt: null,
+      },
+      {
+        job: 8,
+        holder: "builder",
+        claimedAt,
+        releasedAt: "2026-11-30T12:05:00Z",
+        releaseReason: "unavailable",
+      },
+    ],
+    waitLines:
+      "Wait reply: | 9 | builder | 2026-11-30T12:00:00Z\nWait handoff: | 9 | builder | 2026-11-30T12:10:00Z",
+  });
+  assert.deepEqual(x.lapsedClaims, []);
+  assert.deepEqual(x.releasesByReason, []);
+  assert.deepEqual(x.waits, [
+    { member: "builder", handoffId: "9", minutes: 50, status: "open" },
+  ]);
 });
