@@ -726,3 +726,27 @@ describe("the clock dispatches bot-only overdue rungs", () => {
     });
   });
 });
+
+it("reads an expired lease as ready without writing a move, wake, or overdue record", async () => {
+  const f = await fixture();
+  await f.claim();
+  const state = (offset: number) => db()`
+    SELECT s.state, s.seq
+      FROM job_moves m
+      CROSS JOIN LATERAL job_state(${f.job}, m.lease_until + (${offset}::int * interval '1 millisecond')) s
+      WHERE m.job_id = ${f.job} AND m.kind = 'claim'`;
+  const snapshot = async () => ({
+    moves:
+      await db()`SELECT * FROM job_moves WHERE job_id = ${f.job} ORDER BY seq`,
+    steps: await rows(f.job),
+    wake: await wake(f.holder),
+    audit: await db()`SELECT * FROM action_log ORDER BY id`,
+  });
+  const before = await snapshot();
+  expect(await state(-1)).toMatchObject([{ state: "claimed" }]);
+  const at = await state(0);
+  expect(at).toMatchObject([{ state: "ready" }]);
+  expect(await state(1)).toEqual(at);
+  expect(await state(0)).toEqual(at);
+  expect(await snapshot()).toEqual(before);
+});
