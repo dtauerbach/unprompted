@@ -66,14 +66,8 @@ export function checkMigrationBranch({
     ...(snapshot.reserved ?? []),
     ...snapshot.existing.map(migrationNumber),
     ...snapshot.claims.map((claim) => claim.number),
-    ...files.map(migrationNumber),
     ...otherFiles.map(({ number }) => number),
   ]);
-  const firstFree = (start: number) => {
-    let next = start;
-    while (reserved.has(next)) next++;
-    return next <= 999 ? next : null;
-  };
   return files.map((file, index) => {
     const check = checkMigrationClaim({ ...snapshot, file });
     if (check.number == null) return check;
@@ -87,20 +81,26 @@ export function checkMigrationBranch({
         .filter(({ number }) => number === check.number)
         .map(({ draft, file: other }) => ({ draft, file: other })),
     ];
+    const siblings = new Set(
+      files.flatMap((path, pos) =>
+        pos === index ? [] : [migrationNumber(path)],
+      ),
+    );
+    const firstFree = () => {
+      let next = snapshot.floor;
+      while (reserved.has(next) || siblings.has(next)) next++;
+      return next <= 999 ? next : null;
+    };
     if (!conflicts.length)
       return {
         ...check,
-        nextFree: check.nextFree === null ? null : firstFree(check.nextFree),
+        nextFree: check.nextFree === null ? null : firstFree(),
       };
-    const afterBoth = Math.max(
-      ...files.map(migrationNumber).filter((n) => n != null),
-      check.number,
-    );
     return {
       ...check,
       status: "clash",
       conflicts,
-      nextFree: firstFree(Math.max(snapshot.floor, afterBoth + 1)),
+      nextFree: firstFree(),
     };
   });
 }

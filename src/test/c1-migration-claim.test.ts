@@ -90,12 +90,15 @@ test("both new files need their own exact claims", () => {
     ["claimed", "claimed"],
   );
 });
-test("two open drafts sharing a number name both files and a successor after both", () => {
+test("two open drafts sharing a number name both files and the first available slot", () => {
   const other = "db/migrations/119_other.sql";
   const x = checkMigrationBranch({
     ...fixture,
     files: branchFiles,
-    claims: branchFiles.map((file, i) => branchClaim(i + 119, file)),
+    claims: [
+      ...fixture.claims,
+      ...branchFiles.map((file, i) => branchClaim(i + 119, file)),
+    ],
     openDrafts: [
       { draft: "other draft", files: [other, "db/migrations/121_extra.sql"] },
     ],
@@ -216,6 +219,7 @@ test("rejects invalid filename and never wraps exhausted three-digit candidates"
   assert.equal(
     checkMigrationBranch({
       ...fixture,
+      floor: 999,
       files: ["999_one.sql"],
       openDrafts: [{ draft: "other", files: ["999_two.sql"] }],
     })[0]?.nextFree,
@@ -247,5 +251,58 @@ test("plan rejects missing syntax, out-of-order ranges, duplicate options and re
       status: "invalid plan",
       entries: ["next free 117"],
     },
+  );
+});
+
+test("a branch's only unclaimed file can claim its own available number", () => {
+  assert.equal(
+    checkMigrationBranch({
+      ...fixture,
+      floor: 111,
+      existing: ["db/migrations/110_last.sql"],
+      claims: [],
+      files: ["db/migrations/111_x.sql"],
+      openDrafts: [],
+    })[0]?.nextFree,
+    111,
+  );
+});
+
+test("a clash suggests the lowest free number even if the conflicting one is higher", () => {
+  assert.equal(
+    checkMigrationBranch({
+      ...fixture,
+      floor: 111,
+      existing: [],
+      claims: [],
+      files: ["130_a.sql", "125_companion.sql"],
+      openDrafts: [{ draft: "other", files: ["130_b.sql"] }],
+    })[0]?.nextFree,
+    111,
+  );
+});
+
+test("branch suggestions exclude checked-in, reserved, claimed and sibling numbers", () => {
+  assert.equal(
+    checkMigrationBranch({
+      ...fixture,
+      floor: 100,
+      existing: ["100_existing.sql"],
+      reserved: [105],
+      claims: [{ number: 106, claimant: "other", file: "106_claimed.sql" }],
+      files: ["130_candidate.sql", "107_sibling.sql"],
+      openDrafts: [{ draft: "other", files: ["108_other.sql"] }],
+    })[0]?.nextFree,
+    109,
+  );
+});
+
+test("a one-number reserved range parses and a claim-label prefix is not an exact match", () => {
+  const line = migrationLine.replace("101-104", "101-101");
+  assert.deepEqual(parseMigrationPlan(line).errors, []);
+  assert.equal(
+    checkMigrationPlanClaim({ file: "107_x.sql", line, claimLabel: "#1" })
+      .status,
+    "clash",
   );
 });
