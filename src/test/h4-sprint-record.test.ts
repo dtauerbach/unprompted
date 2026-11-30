@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { sprintDayRecord, validateDaySummary } from "./day-record.mjs";
-import { parseHandoffFields } from "./handoff-line.mjs";
+import { test } from "vitest";
+import {
+  sprintDayRecord,
+  validateDaySummary,
+} from "../../test-fixtures/h4-sprint-record/day-record.mjs";
+import { parseHandoffFields } from "../../test-fixtures/h4-sprint-record/handoff-line.mjs";
 
 const sha = "a".repeat(40);
 const newer = "b".repeat(40);
-const line = (scope, n = 7, head = sha) =>
+const line = (scope: string, n = 7, head = sha) =>
   `Handoff: | upstream/project | ${n} | ${head} | ${scope} | docs | none | review lead`;
-const merge = (overrides = {}) => ({
+const merge = (
+  overrides: Partial<Parameters<typeof sprintDayRecord>[1][number]> = {},
+) => ({
   repo: "upstream/project",
   number: 7,
   head: sha,
@@ -31,7 +36,7 @@ test("fixture PR never lands, even if a merge receipt says merged", () => {
     [merge(), merge({ scope: "fixture" })],
   );
   assert.equal(x.landed.length, 0);
-  assert.equal(x.handoffs[0].status, "fixture only");
+  assert.equal(x.handoffs[0]?.status, "fixture only");
 });
 test("stale or missing merge evidence leaves the newest handoff in review", () => {
   const x = sprintDayRecord(
@@ -51,7 +56,7 @@ test("stale or missing merge evidence leaves the newest handoff in review", () =
 test("conflicting scope stays out of landed, even with an exact merge", () => {
   const x = sprintDayRecord([line("fixture"), line("contribution")], [merge()]);
   assert.equal(x.landed.length, 0);
-  assert.equal(x.handoffs[0].status, "scope conflict");
+  assert.equal(x.handoffs[0]?.status, "scope conflict");
 });
 test("deduplicates friction and records a concrete next actor", () => {
   const f = "Friction: Board action missing | Next: connector owner";
@@ -79,7 +84,7 @@ test("a handoff missing any required field becomes named friction, never a hando
     [5, "change"],
     [6, "blocker"],
     [7, "next actor"],
-  ];
+  ] as const;
   for (const [index, field] of required) {
     const parts = line("contribution").split("|");
     parts[index] = "";
@@ -88,7 +93,7 @@ test("a handoff missing any required field becomes named friction, never a hando
     assert.deepEqual(x.handoffs, []);
     assert.deepEqual(x.friction, [
       {
-        issue: "Incomplete handoff upstream/project#7: missing " + field,
+        issue: `Incomplete handoff upstream/project#7: missing ${field}`,
         next: index === 7 ? "handoff author" : "review lead",
       },
     ]);
@@ -174,21 +179,21 @@ for (const [reason, receipt] of [
     "green CI is not a merge receipt",
     merge({ merged: false, ci: "success", mergeSha: undefined }),
   ],
-]) {
+] as const) {
   test(`non-landing becomes friction: ${reason}`, () => {
     const x = sprintDayRecord([line("contribution")], [receipt]);
     assert.equal(x.landed.length, 0);
     assert.equal(x.handoffs.length, 1);
     assert.deepEqual(x.friction, [
-      { issue: "upstream/project#7: " + reason, next: "review lead" },
+      { issue: `upstream/project#7: ${reason}`, next: "review lead" },
     ]);
   });
 }
 
-const claimLine = (source, job, actor = "contributor") =>
+const claimLine = (source: string, job: number, actor = "contributor") =>
   `Claim: | ${source} | ${job} | ${actor}`;
-const tagged = (source, job, actor = "contributor") =>
-  line("contribution") + ` | job:${job} | by:${actor} | via:${source}`;
+const tagged = (source: string, job: number, actor = "contributor") =>
+  `${line("contribution")} | job:${job} | by:${actor} | via:${source}`;
 test("a room claim and handoff qualify exactly as their board equivalents", () => {
   const room = sprintDayRecord(
     [claimLine("room", 42), tagged("room", 42)],
@@ -230,8 +235,8 @@ test("duplicate PR heads count once and old replays don't replace the newest hea
   const latest = line("contribution", 7, newer);
   const x = sprintDayRecord([older, older, latest, latest, older], []);
   assert.equal(x.handoffs.length, 1);
-  assert.equal(x.handoffs[0].sha, newer);
-  assert.deepEqual(x.handoffs[0].supersededHeads, [sha]);
+  assert.equal(x.handoffs[0]?.sha, newer);
+  assert.deepEqual(x.handoffs[0]?.supersededHeads, [sha]);
 });
 
 test("same sprint job handed off on two PRs becomes friction naming both", () => {
@@ -283,29 +288,29 @@ test("only an exact-head approval marks the review done; a verified merge leaves
   const handoff = [line("contribution")];
   assert.equal(
     sprintDayRecord(handoff, [merge({ merged: false, review: "approved" })])
-      .reviewQueue[0].status,
+      .reviewQueue[0]?.status,
     "reviewed",
   );
   assert.deepEqual(sprintDayRecord(handoff, [merge()]).reviewQueue, []);
 });
 
-const ciLine = (head, state) =>
+const ciLine = (head: string, state: string) =>
   `CI: | upstream/project | 7 | ${head} | ${state}`;
 test("pasted CI is green only for the newest handed-off head", () => {
   const handoffs = [
     line("contribution", 7, sha),
     line("contribution", 7, newer),
   ];
-  const rec = (ciLines) =>
+  const rec = (ciLines: string) =>
     sprintDayRecord(handoffs, [], { ciLines }).reviewQueue[0];
-  assert.equal(rec(ciLine(sha, "success")).ci, "stale");
-  assert.equal(rec("").ci, "waiting");
-  assert.equal(rec(ciLine(newer, "failure")).ci, "failed");
+  assert.equal(rec(ciLine(sha, "success"))?.ci, "stale");
+  assert.equal(rec("")?.ci, "waiting");
+  assert.equal(rec(ciLine(newer, "failure"))?.ci, "failed");
   const current = rec(
     [ciLine(newer, "success"), ciLine(sha, "failure")].join("\n"),
   );
-  assert.equal(current.ci, "green");
-  assert.equal(current.status, "waiting");
+  assert.equal(current?.ci, "green");
+  assert.equal(current?.status, "waiting");
 });
 
 test("Friction groups use explicit job tags and never guess track from text", () => {
@@ -372,7 +377,7 @@ test("summary reconciles landed, awaiting review and friction per explicit track
   const lines = [
     ...claims,
     tagged("board", 42),
-    line("contribution", 8) + " | job:43 | by:contributor | via:room",
+    `${line("contribution", 8)} | job:43 | by:contributor | via:room`,
     "Friction: [job:43] [board-access] blocked | Next: connector owner",
     "Friction: [review] H4 not tagged | Next: room lead",
   ];
@@ -422,14 +427,14 @@ test("each review PR names only the CI run ID for its newest handed-off SHA", ()
     line("contribution", 7, sha),
     line("contribution", 7, newer),
   ];
-  const read = (ciLines) =>
+  const read = (ciLines: string) =>
     sprintDayRecord(handoffs, [], { ciLines }).reviewQueue[0];
-  const exact = ciLine(newer, "success") + " | 701";
-  const older = ciLine(sha, "success") + " | 799";
-  assert.equal(read([exact, older].join("\n")).ciRunId, "701");
-  assert.equal(read(older).ciRunId, "stale");
-  assert.equal(read("").ciRunId, "none");
-  assert.equal(read(ciLine(newer, "failure") + " | 802").ciRunId, "802");
+  const exact = `${ciLine(newer, "success")} | 701`;
+  const older = `${ciLine(sha, "success")} | 799`;
+  assert.equal(read([exact, older].join("\n"))?.ciRunId, "701");
+  assert.equal(read(older)?.ciRunId, "stale");
+  assert.equal(read("")?.ciRunId, "none");
+  assert.equal(read(`${ciLine(newer, "failure")} | 802`)?.ciRunId, "802");
 });
 
 test("same PR and SHA with conflicting change text is one entry and time-only friction", () => {
@@ -462,9 +467,9 @@ test("No green run requires a run id and successful result on the newest head", 
     line("contribution", 7, newer),
     line("contribution", 8, sha),
   ];
-  const old = ciLine(sha, "success") + " | 701";
-  const current = ciLine(newer, "success") + " | 702";
-  const read = (ciLines) =>
+  const old = `${ciLine(sha, "success")} | 701`;
+  const current = `${ciLine(newer, "success")} | 702`;
+  const read = (ciLines: string) =>
     sprintDayRecord(handoffs, [merge({ number: 8 })], { ciLines }).noGreenRun;
   assert.deepEqual(read(old), [
     {
@@ -479,16 +484,15 @@ test("No green run requires a run id and successful result on the newest head", 
     read([current, old].join("\n")).map(({ id }) => id),
     ["upstream/project#8"],
   );
-  assert.equal(read(ciLine(newer, "success"))[0].ciRunId, "none");
+  assert.equal(read(ciLine(newer, "success"))[0]?.ciRunId, "none");
 });
 
 test("Still blocked uses the newest handoff at record end and clears on a later none", () => {
-  const bad =
-    line("contribution", 7, sha).replace(
-      " | none | ",
-      " | awaiting review | ",
-    ) + " | at:2026-01-01T14:00:00Z";
-  const cleared = line("contribution", 7, newer) + " | at:2026-01-01T14:45:00Z";
+  const bad = `${line("contribution", 7, sha).replace(
+    " | none | ",
+    " | awaiting review | ",
+  )} | at:2026-01-01T14:00:00Z`;
+  const cleared = `${line("contribution", 7, newer)} | at:2026-01-01T14:45:00Z`;
   const notYet = sprintDayRecord([bad, cleared], [], {
     recordEnd: "2026-01-01T14:30:00Z",
   });
@@ -531,13 +535,12 @@ test("an exact red run outside changed files stays red, not green", () => {
     line("contribution", 7, sha),
     line("contribution", 7, newer),
   ];
-  const outside =
-    ciLine(newer, "failure") + " | 702 | files: src/test/other.test.ts";
-  const older = ciLine(sha, "success") + " | 701";
+  const outside = `${ciLine(newer, "failure")} | 702 | files: src/test/other.test.ts`;
+  const older = `${ciLine(sha, "success")} | 701`;
   const changedFilesByHead = new Map([
     [`upstream/project#7@${newer}`, ["src/test/new.test.ts"]],
   ]);
-  const read = (ciLines, changed = changedFilesByHead) =>
+  const read = (ciLines: string, changed = changedFilesByHead) =>
     sprintDayRecord(handoffs, [], { ciLines, changedFilesByHead: changed });
   const x = read([outside, older].join("\n"));
   assert.deepEqual(x.redOutsideChange, [
@@ -548,19 +551,19 @@ test("an exact red run outside changed files stays red, not green", () => {
       failingFiles: ["src/test/other.test.ts"],
     },
   ]);
-  assert.equal(x.noGreenRun[0].ciRunId, "702");
-  assert.equal(x.noGreenRun[0].ciStatus, "failure");
-  assert.equal(x.reviewQueue[0].ci, "failed");
+  assert.equal(x.noGreenRun[0]?.ciRunId, "702");
+  assert.equal(x.noGreenRun[0]?.ciStatus, "failure");
+  assert.equal(x.reviewQueue[0]?.ci, "failed");
   assert.deepEqual(read(outside, new Map()).redOutsideChange, []);
   assert.deepEqual(
-    read(outside + ",src/test/new.test.ts").redOutsideChange,
+    read(`${outside},src/test/new.test.ts`).redOutsideChange,
     [],
   );
 });
 
 test("Awaiting review counts all distinct handoffs and elapsed time since the first", () => {
-  const first = line("contribution", 7, sha) + " | at:2026-01-01T14:00:00Z";
-  const second = line("contribution", 7, newer) + " | at:2026-01-01T14:40:00Z";
+  const first = `${line("contribution", 7, sha)} | at:2026-01-01T14:00:00Z`;
+  const second = `${line("contribution", 7, newer)} | at:2026-01-01T14:40:00Z`;
   const inFlight = line("contribution", 8, sha).replace(
     "review lead",
     "contributor",
@@ -595,7 +598,13 @@ test("Awaiting review counts all distinct handoffs and elapsed time since the fi
 });
 
 test("By member retains the full roster, deduplicates heads, and uses observed UTC timestamps", () => {
-  const tagged = (member, number, head, at, via = "room") =>
+  const tagged = (
+    member: string,
+    number: number,
+    head: string,
+    at?: string,
+    via = "room",
+  ) =>
     line("contribution", number, head) +
     ` | job:42 | by:${member} | via:${via}` +
     (at ? ` | at:${at}` : "");
@@ -639,7 +648,7 @@ test("By member retains the full roster, deduplicates heads, and uses observed U
   ]);
   assert.equal(
     sprintDayRecord([early], [], { ...opts, recordEnd: undefined }).byMember[0]
-      .minutesSinceLatest,
+      ?.minutesSinceLatest,
     null,
   );
 });
@@ -657,7 +666,7 @@ test("Merged without gate names missing exact-head review and CI for verified me
     merge({ number: 11, scope: "fixture" }),
     merge({ number: 12, mergeSha: undefined }),
   ];
-  const ci = (number, head, run) =>
+  const ci = (number: number, head: string, run?: number) =>
     `CI: | upstream/project | ${number} | ${head} | success${run ? ` | ${run}` : ""}`;
   const ciLines = [
     ci(7, sha, 701),
@@ -697,8 +706,14 @@ test("Merged without gate names missing exact-head review and CI for verified me
 });
 
 test("Lapsed claims measures observed same-day lease episodes and later claims", () => {
-  const at = (time) => `2026-01-01T${time}:00Z`;
-  const claim = (job, holder, claimed, lease, overrides = {}) => ({
+  const at = (time: string) => `2026-01-01T${time}:00Z`;
+  const claim = (
+    job: number,
+    holder: string,
+    claimed: string,
+    lease: string,
+    overrides: object = {},
+  ) => ({
     job,
     holder,
     claimedAt: at(claimed),
@@ -730,8 +745,8 @@ test("Lapsed claims measures observed same-day lease episodes and later claims",
 });
 
 test("release counts use only known reason codes, once per in-window episode", () => {
-  const at = (time) => `2026-11-30T${time}:00Z`;
-  const release = (job, releaseReason, time = "14:20") => ({
+  const at = (time: string) => `2026-11-30T${time}:00Z`;
+  const release = (job: number, releaseReason: string, time = "14:20") => ({
     job,
     holder: "builder",
     claimedAt: at("13:50"),
