@@ -1,8 +1,20 @@
 // Offline advisory check; this does not reserve a number or read a board.
 const alwaysReserved = [101, 102, 103, 104];
-function migrationNumber(file) {
+type Claim = { number: number; claimant: string; file: string };
+type Snapshot = {
+  claimant: string;
+  existing: readonly string[];
+  claims: readonly Claim[];
+  floor: number;
+  reserved?: readonly number[];
+};
+type Branch = Snapshot & {
+  files: readonly string[];
+  openDrafts: readonly { draft: string; files: readonly string[] }[];
+};
+function migrationNumber(file: string) {
   const base = file.split("/").at(-1);
-  const match = /^([0-9]{3})_[a-z0-9_]+\.sql$/i.exec(base);
+  const match = /^([0-9]{3})_[a-z0-9_]+\.sql$/i.exec(base ?? "");
   return match ? Number(match[1]) : null;
 }
 
@@ -13,7 +25,7 @@ export function checkMigrationClaim({
   claims,
   floor,
   reserved = [],
-}) {
+}: Snapshot & { file: string }) {
   const number = migrationNumber(file);
   const excluded = new Set([...alwaysReserved, ...reserved]);
   if (number == null)
@@ -41,7 +53,11 @@ export function checkMigrationClaim({
 }
 
 // Check a draft's complete new-file set against other open drafts, still offline.
-export function checkMigrationBranch({ files, openDrafts, ...snapshot }) {
+export function checkMigrationBranch({
+  files,
+  openDrafts,
+  ...snapshot
+}: Branch) {
   const otherFiles = openDrafts.flatMap(({ draft, files: paths }) =>
     paths.map((file) => ({ draft, file, number: migrationNumber(file) })),
   );
@@ -53,7 +69,7 @@ export function checkMigrationBranch({ files, openDrafts, ...snapshot }) {
     ...files.map(migrationNumber),
     ...otherFiles.map(({ number }) => number),
   ]);
-  const firstFree = (start) => {
+  const firstFree = (start: number) => {
     let next = start;
     while (reserved.has(next)) next++;
     return next <= 999 ? next : null;
@@ -71,7 +87,11 @@ export function checkMigrationBranch({ files, openDrafts, ...snapshot }) {
         .filter(({ number }) => number === check.number)
         .map(({ draft, file: other }) => ({ draft, file: other })),
     ];
-    if (!conflicts.length) return check;
+    if (!conflicts.length)
+      return {
+        ...check,
+        nextFree: check.nextFree === null ? null : firstFree(check.nextFree),
+      };
     const afterBoth = Math.max(
       ...files.map(migrationNumber).filter((n) => n != null),
       check.number,
@@ -85,17 +105,17 @@ export function checkMigrationBranch({ files, openDrafts, ...snapshot }) {
   });
 }
 
-export function parseMigrationPlan(line) {
+export function parseMigrationPlan(line: string) {
   const match =
     /^\s*(?:-\s*)?Migrations:\s*claim the number first\s*\(([^)]+)\)\.?\s*$/i.exec(
       line,
     );
   if (!match) return { errors: [line || "missing Migrations line"] };
-  const [nextEntry, reserves, claimList, ...extra] = match[1]
+  const [nextEntry, reserves, claimList, ...extra] = (match[1] ?? "")
     .split(";")
     .map((x) => x.trim());
   const errors = [...extra];
-  const next = /^next free ([0-9]{3})$/i.exec(nextEntry);
+  const next = /^next free ([0-9]{3})$/i.exec(nextEntry ?? "");
   if (!next) errors.push(nextEntry || "missing next free");
   const ranges = /^([0-9]{3})-([0-9]{3}) reserved$/i.exec(reserves ?? "");
   const reserved = new Set(alwaysReserved);
@@ -105,7 +125,7 @@ export function parseMigrationPlan(line) {
     for (let n = Number(ranges[1]); n <= Number(ranges[2]); n++)
       reserved.add(n);
   }
-  const claims = new Map();
+  const claims = new Map<number, string>();
   for (const entry of (claimList ?? "").split(",").map((x) => x.trim())) {
     const m = /^([0-9]{3})\s+(\S.*)$/.exec(entry);
     if (!m) {
@@ -114,14 +134,14 @@ export function parseMigrationPlan(line) {
     }
     const n = Number(m[1]);
     if (claims.has(n)) {
-      errors.push(claims.get(n), entry);
+      errors.push(claims.get(n) ?? entry, entry);
       continue;
     }
     claims.set(n, entry);
   }
   const nextFree = next ? Number(next[1]) : null;
   if (nextFree != null && (reserved.has(nextFree) || claims.has(nextFree)))
-    errors.push(nextEntry);
+    errors.push(nextEntry ?? "missing next free");
   return {
     errors: [...new Set(errors)],
     nextFree,
@@ -137,9 +157,14 @@ export function checkMigrationPlanClaim({
   line,
   claimLabel,
   existing = [],
+}: {
+  file: string;
+  line: string;
+  claimLabel: string;
+  existing?: readonly string[];
 }) {
   const plan = parseMigrationPlan(line);
-  if (plan.errors.length)
+  if (!plan.claims || plan.nextFree == null || plan.errors.length)
     return { file, status: "invalid plan", entries: plan.errors };
   const claims = [...plan.claims].map(([number, entry]) => {
     const matches = entry.replace(/^[0-9]{3}\s+/, "") === claimLabel;

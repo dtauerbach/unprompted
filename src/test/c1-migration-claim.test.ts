@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 import {
   checkMigrationBranch,
   checkMigrationClaim,
   checkMigrationPlanClaim,
   parseMigrationPlan,
-} from "./migration-claim.mjs";
+} from "./fixtures/migration-claim";
 
 const fixture = {
   claimant: "contributor",
@@ -21,7 +21,7 @@ for (const [status, file, number] of [
   ["clash", "db/migrations/117_new.sql", 117],
   ["clash", "db/migrations/118_new.sql", 118],
   ["unclaimed", "db/migrations/119_new.sql", 119],
-]) {
+] as const) {
   test(`${status}: ${file}`, () => {
     assert.deepEqual(checkMigrationClaim({ ...fixture, file }), {
       file,
@@ -58,8 +58,11 @@ test("all four reserved numbers stay excluded even if the checked-in tree is emp
   assert.equal(result.nextFree, 105);
 });
 
-const branchFiles = ["db/migrations/119_a.sql", "db/migrations/120_b.sql"];
-const branchClaim = (number, file) => ({
+const branchFiles = [
+  "db/migrations/119_a.sql",
+  "db/migrations/120_b.sql",
+] as const;
+const branchClaim = (number: number, file: string) => ({
   number,
   claimant: "contributor",
   file,
@@ -104,7 +107,7 @@ test("two open drafts sharing a number name both files and a successor after bot
     conflicts: [{ draft: "other draft", file: other }],
     nextFree: 122,
   });
-  assert.equal(x[1].status, "claimed");
+  assert.equal(x[1]?.status, "claimed");
 });
 
 const migrationLine =
@@ -130,7 +133,7 @@ for (const [bad, named] of [
   [migrationLine.replace("108 #16", "garbled"), "garbled"],
   [migrationLine.replace("108 #16", "107 #16"), "107 #16"],
   [migrationLine.replace("next free 117", "next free 107"), "next free 107"],
-]) {
+] as const) {
   test(`invalid pasted line names ${named}`, () => {
     const x = checkMigrationPlanClaim({
       file: "db/migrations/117_new.sql",
@@ -138,6 +141,111 @@ for (const [bad, named] of [
       claimLabel: "#999",
     });
     assert.equal(x.status, "invalid plan");
-    assert.ok(x.entries.includes(named));
+    assert.ok("entries" in x && x.entries?.includes(named));
   });
 }
+
+test("nonconflicting unclaimed input cannot recommend any number in this or another open draft", () => {
+  const file = "db/migrations/130_local.sql";
+  assert.deepEqual(
+    checkMigrationBranch({
+      ...fixture,
+      files: [file, "db/migrations/119_companion.sql"],
+      openDrafts: [{ draft: "other", files: ["db/migrations/120_other.sql"] }],
+    })[0],
+    { file, number: 130, status: "unclaimed", nextFree: 121 },
+  );
+});
+test("same-number sibling conflicts name the other file and respect the configured floor", () => {
+  const files = [
+    "db/migrations/120_one.sql",
+    "db/migrations/120_two.sql",
+  ] as const;
+  const out = checkMigrationBranch({
+    ...fixture,
+    floor: 130,
+    files,
+    openDrafts: [],
+  });
+  assert.deepEqual(out[0], {
+    file: files[0],
+    number: 120,
+    status: "clash",
+    conflicts: [{ draft: "this draft", file: files[1] }],
+    nextFree: 130,
+  });
+  assert.deepEqual(out[1], {
+    file: files[1],
+    number: 120,
+    status: "clash",
+    conflicts: [{ draft: "this draft", file: files[0] }],
+    nextFree: 130,
+  });
+});
+test("exact person and file both matter, and duplicated identical claims still clash", () => {
+  const file = "db/migrations/125_exact.sql";
+  const claim = branchClaim(125, file);
+  for (const claims of [
+    [{ ...claim, file: "db/migrations/125_other.sql" }],
+    [{ ...claim, claimant: "other" }],
+    [claim, claim],
+  ]) {
+    assert.equal(
+      checkMigrationClaim({ ...fixture, file, claims }).status,
+      "clash",
+    );
+  }
+});
+test("rejects invalid filename and never wraps exhausted three-digit candidates", () => {
+  const file = "db/migrations/1000_bad.sql";
+  assert.deepEqual(checkMigrationClaim({ ...fixture, file }), {
+    file,
+    number: null,
+    status: "invalid filename",
+    nextFree: null,
+  });
+  assert.equal(
+    checkMigrationClaim({
+      ...fixture,
+      file: "999_last.sql",
+      floor: 999,
+      reserved: [999],
+    }).nextFree,
+    null,
+  );
+  assert.equal(
+    checkMigrationBranch({
+      ...fixture,
+      files: ["999_one.sql"],
+      openDrafts: [{ draft: "other", files: ["999_two.sql"] }],
+    })[0]?.nextFree,
+    null,
+  );
+});
+test("plan rejects missing syntax, out-of-order ranges, duplicate options and reserved next slots", () => {
+  for (const line of [
+    "",
+    "noise",
+    migrationLine.replace("101-104", "104-101"),
+    migrationLine.replace("next free 117", "next free 104"),
+    migrationLine.replace(
+      "116 later fixture)",
+      "116 later fixture; unexpected)",
+    ),
+  ]) {
+    assert.ok(parseMigrationPlan(line).errors.length > 0);
+  }
+  assert.deepEqual(
+    checkMigrationPlanClaim({
+      file: "107_example.sql",
+      claimLabel: "#14",
+      line: migrationLine,
+      existing: ["db/migrations/117_exists.sql"],
+    }),
+    {
+      file: "107_example.sql",
+      status: "invalid plan",
+      entries: ["next free 117"],
+    },
+  );
+});
