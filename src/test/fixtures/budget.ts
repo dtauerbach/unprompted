@@ -1,5 +1,9 @@
 // Budget-only dry run. This only classifies proposed steps; it runs none.
-export function dryRunBudget(steps, { used, cap }) {
+type Step = { name: string; minutes?: number };
+export function dryRunBudget(
+  steps: readonly Step[],
+  { used, cap }: { used: number; cap: number },
+) {
   if (
     !Number.isSafeInteger(used) ||
     !Number.isSafeInteger(cap) ||
@@ -12,7 +16,9 @@ export function dryRunBudget(steps, { used, cap }) {
   let projected = used;
   for (const { name, minutes } of steps) {
     const reason =
-      !Number.isSafeInteger(minutes) || minutes < 0
+      typeof minutes !== "number" ||
+      !Number.isSafeInteger(minutes) ||
+      minutes < 0
         ? "runner-minute estimate missing or invalid"
         : projected + minutes > cap
           ? "runner-minute cap would be exceeded"
@@ -26,18 +32,19 @@ export function dryRunBudget(steps, { used, cap }) {
       });
       break;
     }
+    if (minutes === undefined) throw new Error("unreachable estimate");
     planned.push({ name, minutes });
     projected += minutes;
   }
   return { planned, friction, projected, cap, landed: [] };
 }
 
-export function dryRunFromUsageLine(steps, pasted) {
+export function dryRunFromUsageLine(steps: readonly Step[], pasted: unknown) {
   const candidates =
     typeof pasted === "string"
       ? pasted.split(/\r?\n/).filter((line) => /^\s*H4 usage\b/i.test(line))
       : [];
-  const text = candidates.length === 1 ? candidates[0] : "";
+  const text = candidates.length === 1 ? (candidates[0] ?? "") : "";
   const match =
     /^\s*H4 usage(?:\s*\([0-9]+\))?:\s*([0-9]+)\s*\/\s*([0-9]+)\s+runner-min(?=$|[,.\s])/i.exec(
       text,
@@ -47,7 +54,11 @@ export function dryRunFromUsageLine(steps, pasted) {
   const reason =
     candidates.length === 0
       ? "H4 usage line missing"
-      : !match || !Number.isSafeInteger(used) || !Number.isSafeInteger(cap)
+      : !match ||
+          used === null ||
+          cap === null ||
+          !Number.isSafeInteger(used) ||
+          !Number.isSafeInteger(cap)
         ? "H4 usage line malformed or ambiguous"
         : used > cap
           ? "H4 usage already exceeds approved cap"
@@ -67,5 +78,6 @@ export function dryRunFromUsageLine(steps, pasted) {
         },
       ],
     };
+  if (used === null || cap === null) throw new Error("unreachable usage");
   return dryRunBudget(steps, { used, cap });
 }

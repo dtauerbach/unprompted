@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { dryRunBudget, dryRunFromUsageLine } from "./budget.mjs";
+import { test } from "vitest";
+import { dryRunBudget, dryRunFromUsageLine } from "./fixtures/budget";
 
 const cap = { used: 40, cap: 80 };
 test("uses remaining budget in order and stops before overspend", () => {
@@ -34,8 +34,8 @@ test("missing estimate stops before running the step or later work", () => {
   );
   assert.deepEqual(x.planned, []);
   assert.equal(x.projected, 40);
-  assert.equal(x.friction[0].nextActor, "person");
-  assert.match(x.friction[0].reason, /estimate/);
+  assert.equal(x.friction[0]?.nextActor, "person");
+  assert.match(x.friction[0]?.reason ?? "", /estimate/);
   assert.deepEqual(x.landed, []);
 });
 test("exactly the remaining forty minutes is within cap but still lands nothing", () => {
@@ -64,13 +64,13 @@ for (const [line, reason] of [
   ["", /missing/],
   ["H4 usage: many/80 runner-min", /malformed/],
   ["H4 usage: 81/80 runner-min", /exceeds/],
-]) {
+] as const) {
   test(`bad input stops all steps: ${reason}`, () => {
     const steps = [{ name: "should not run", minutes: 1 }];
     const x = dryRunFromUsageLine(steps, line);
     assert.deepEqual(x.planned, []);
     assert.deepEqual(x.landed, []);
-    assert.equal(x.friction[0].nextActor, "person");
-    assert.match(x.friction[0].reason, reason);
+    assert.equal(x.friction[0]?.nextActor, "person");
+    assert.match(x.friction[0]?.reason ?? "", reason);
   });
 }
