@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { cappedRound } from "./capped-round.mjs";
+import { test } from "vitest";
+import { cappedRound } from "./fixtures/capped-round";
 
 const skip = { job: 7, rung: 1, target: null };
 const pending = { job: 8, rung: 1, target: "holder" };
 const person = { job: 9, rung: 3, target: null };
-const round = (due, recorded = new Map(), available = 0, allowWake = true) =>
-  cappedRound({ due, recorded, available, allowWake });
+const round = (
+  due: Parameters<typeof cappedRound>[0]["due"],
+  recorded = new Map(),
+  available = 0,
+  allowWake = true,
+) => cappedRound({ due, recorded, available, allowWake });
 
 test("at cap an eligible no-wake rung is recorded just once without spending", () => {
   const first = round([skip, skip, person]);
@@ -40,4 +44,4 @@ test("a candidate that becomes wakeable at recheck is left pending unless allowe
   assert.equal(x.used, 0);
 });
 
-test.skip("proposal, not main: record a wakeable rung as skipped when at cap");
+test.todo("proposal, not main: record a wakeable rung as skipped when at cap");

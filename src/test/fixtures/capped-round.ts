@@ -1,5 +1,17 @@
 // Normalized offline model of the locked SQL recheck, not a live clock.
-export function cappedRound({ due, recorded, available, allowWake }) {
+type Candidate = { job: number; rung: number; target: string | null };
+type RecordRow = Candidate & { woken: boolean };
+export function cappedRound({
+  due,
+  recorded,
+  available,
+  allowWake,
+}: {
+  due: readonly Candidate[];
+  recorded: Map<string, RecordRow>;
+  available: number;
+  allowWake: boolean;
+}) {
   const rows = new Map(recorded);
   const wakes = [];
   let capacity = available;
@@ -14,7 +26,7 @@ export function cappedRound({ due, recorded, available, allowWake }) {
     if (row.target !== null && (capacity <= 0 || !allowWake)) continue;
     const woken = row.target !== null;
     rows.set(id, { ...row, woken });
-    if (woken) {
+    if (row.target !== null) {
       capacity--;
       wakes.push(row.target);
     }
