@@ -586,3 +586,21 @@ for (const hasAlternate of [true, false]) {
     );
   });
 }
+
+test("closing the group between rungs prevents any later overdue record", () => {
+  const records = new Map();
+  const first = nextBotRung(job, records, 22 * minute);
+  assert.deepEqual(first, { rung: 1, target: "holder", dueAt: 10 * minute });
+  records.set(1, 22 * minute);
+  // Control: the still-open group and otherwise unchanged job would escalate.
+  assert.deepEqual(nextBotRung(job, records, 37 * minute), {
+    rung: 2,
+    target: "lead",
+    dueAt: 37 * minute,
+  });
+  const closed = { ...job, groupClosed: true };
+  for (const now of [36, 37, 37, 120]) {
+    assert.equal(nextBotRung(closed, records, now * minute), null);
+    assert.deepEqual([...records], [[1, 22 * minute]]);
+  }
+});
