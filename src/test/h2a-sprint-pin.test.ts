@@ -67,3 +67,29 @@ describe("H2a: choose the sprint Site pin by route capability", () => {
     }
   });
 });
+
+describe("H2a exact revision and replacement checks", () => {
+  it.each([
+    "sitePin",
+    "tablesPin",
+  ] as const)("rejects a short SHA or a branch name in %s", (field) => {
+    for (const invalid of ["abcdef0", "main"]) {
+      const result = sprintPinDecision(
+        { ...boardLane, [field]: invalid },
+        passLane,
+      );
+      expect(result.sprintPin).toBeNull();
+      expect(result.blocker).toContain(
+        "Exact Site and Tables pins are required",
+      );
+    }
+  });
+  it("does not substitute a contradictory receipt for the very same Site pin", () => {
+    const result = sprintPinDecision(passLane, {
+      ...passLane,
+      jobPostStatus: 201,
+    });
+    expect(result.sprintPin).toBeNull();
+    expect(result.blocker).toContain("No qualifying replacement Site pin");
+  });
+});
