@@ -42,6 +42,7 @@ jobs:
          github.event.workflow_run.pull_requests[0] != null) ||
         (github.event_name == 'issue_comment' &&
          github.event.issue.pull_request != null &&
+         github.event.comment.performed_via_github_app.slug == 'claude' &&
          contains(github.event.comment.body, 'Fable review: clean at '))
       )
     runs-on: ubuntu-latest
@@ -50,7 +51,6 @@ jobs:
       contents: write
       pull-requests: write
       actions: read
-      checks: read
       issues: read
     steps:
       - uses: actions/checkout@v4

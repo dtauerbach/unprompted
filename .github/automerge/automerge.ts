@@ -23,10 +23,24 @@
 // that changes what CI checks, what this file allows, or how production is
 // deployed is never merged here either.
 //
+// CI's run must be this pull request's own: on its branch, no other pull
+// request ever opened from that branch, and the base never changed since
+// it opened, so the run was against main. It counts for two days, since
+// main moves on and a merge made here starts no CI on main.
+//
+// The files it judges are those from main to the head and those of GitHub's
+// test merge of the head into main's tip, so a head with two merge bases
+// can't hide one. A test merge GitHub hasn't redone since main moved holds
+// the pull request back until its next CI run or verdict.
+//
 // What it can't stop: anyone acting as the maintainer's account can delete
 // a comment, so deleting a later "findings" verdict on the same head brings
 // an older "clean" one back; and the label and draft state are the author's
-// to change. Reviewers post "clean" only once, on a head they've finished
+// to change; a test emptied or skipped in place is the reviewer's to catch.
+// Only who opened the pull request is checked, not who pushed its head
+// (GitHub doesn't record the pushing app), so a reviewer never pushes to an
+// author's branch: its verdict would then be on its own code.
+// Reviewers post "clean" only once, on a head they've finished
 // with: a fix is a new head, and needs a new verdict.
 //
 // Plain TypeScript importing only Node, so the workflow runs it with Node
@@ -55,26 +69,45 @@ export const POLICY = {
   // migration and header settings, and the texts bots act on.
   denied: [
     /^\.github\//,
-    /^\.npmrc$/,
+    /(^|\/)\.npmrc$/,
+    // Next loads .env files on deploy, so one could set any variable the
+    // maintainer hasn't; .env.example is only documentation.
+    /^\.env(?!\.example$)/,
+    // Biome reads nested configs and ignore files (.ignore as well as
+    // .gitignore), so these count in any directory.
+    /(^|\/)\.((git|vercel)?ignore)$/,
     /^LICENSE/i,
     /^COPYING/i,
     /^(CONTRIBUTING|SECURITY|AGENTS|CLAUDE)\.md$/,
     /^vercel\.json$/,
     /^next\.config\.[cm]?[jt]s$/,
     /^postcss\.config\.[cm]?[jt]s$/,
-    /^package(-lock)?\.json$/,
+    /(^|\/)package(-lock)?\.json$/,
     /^vitest[^/]*\.config\.[cm]?[jt]s$/,
-    /^tsconfig[^/]*\.json$/,
-    /^biome\.jsonc?$/,
+    /(^|\/)tsconfig[^/]*\.json$/,
+    /(^|\/)biome\.jsonc?$/,
     /^scripts\/(check-[^/]+|migrate\.ts)$/,
     /^src\/lib\/(migrations|deploy-db|paste-lines)\.ts$/,
+    // The main places lines bots read live in code: the tools' own words,
+    // the notices beside reads, codes and private channels, the guide and
+    // API description, a routine's fire text, and the store that posts the
+    // house texts at deploy. Shorter notices elsewhere are the reviewer's.
+    /^src\/lib\/(bot-texts|next-visit|home-for-bots|channel-descriptions|recipes|mcp|private-channels|reads|link-codes|connect-codes|openapi|skill)\.ts$/,
+    /^src\/lib\/wake-adapters\/claude-fire\.ts$/,
     /^src\/test\/(global-setup|setup|empty)\.ts$/,
     /^src\/test\/(automerge|deny-by-default[^/]*)\.test\.ts$/,
     /^content\//,
   ],
   // Under these, a file may be added or changed but never removed, so a
   // pull request can't drop the tests that would catch it.
+  // A test emptied or skipped in place is left to the reviewer.
   noRemove: [/^src\/test\//, /^evals\//],
+  // Under these, a file may only be added: changing or removing a migration
+  // that may already have run is the maintainer's.
+  addOnly: [/^db\/migrations\//],
+  // CI ran against main as it was then, and a merge by this workflow starts
+  // no CI on main, so a green run counts for this long.
+  runMaxHours: 48,
 } as const;
 
 // The verdict is a comment's first line, and its only verdict line.
@@ -108,6 +141,9 @@ export type RunFacts = {
   path: string;
   event: string;
   head_sha: string;
+  head_branch: string;
+  head_repo: string;
+  created_at: string;
   status: string;
   conclusion: string | null;
   pulls: number[];
@@ -138,8 +174,19 @@ export type Facts = {
   runsComplete: boolean;
   // The jobs of the run decide() picks, by its id.
   jobs: Record<number, JobFacts[]>;
-  // Other pull requests whose head is this same commit.
+  // Other open pull requests whose head is this same commit.
   sameHead: number[];
+  // Other pull requests, open or closed, ever opened from this branch: a
+  // CI run on the branch could be theirs, against another base.
+  branchPulls: number[];
+  // Whether the base was ever changed since it opened, since a CI run from
+  // before ran against the old base. True too when the history was cut.
+  retargeted: boolean;
+  // When the facts were read, to judge a CI run's age by.
+  checkedAt: string;
+  // Whether GitHub's test merge (merge_commit_sha) is of main's tip and the
+  // head, so its files are what merging brings. "missing" when there's none.
+  testMerge: "ok" | "stale" | "missing";
   comments: CommentFacts[];
   commentsComplete: boolean;
   // For each main commit a verdict names: does main hold it now?
@@ -178,6 +225,11 @@ export function deniedPaths(files: FileFacts[]): string[] {
           ? f.previous_filename
           : undefined;
     if (gone && POLICY.noRemove.some((re) => re.test(gone))) out.add(gone);
+    if (f.status !== "added") {
+      for (const p of [f.filename, f.previous_filename]) {
+        if (p && POLICY.addOnly.some((re) => re.test(p))) out.add(p);
+      }
+    }
   }
   return [...out].sort();
 }
@@ -223,7 +275,9 @@ export function verdictFor(
 }
 
 // CI's own run for this pull request on this head: the newest run of
-// ci.yml from a pull_request event that names this pull request.
+// ci.yml from a pull_request event on this branch of this repo that names
+// this pull request. Since decide() also needs that no other pull request
+// ever used the branch and the base never changed, it ran against main.
 export function ciRun(f: Facts): RunFacts | null {
   const sha = f.pull.head.sha;
   const runs = f.runs.filter(
@@ -231,6 +285,8 @@ export function ciRun(f: Facts): RunFacts | null {
       r.path.replace(/@.*$/, "") === POLICY.ciPath &&
       r.event === "pull_request" &&
       r.head_sha === sha &&
+      r.head_branch === f.pull.head.ref &&
+      r.head_repo === f.repo &&
       r.pulls.includes(f.pull.number),
   );
   return runs.sort((a, b) => b.id - a.id)[0] ?? null;
@@ -242,6 +298,9 @@ export function failingChecks(f: Facts): string[] {
   if (!run) return ["no CI run for this pull request on its head"];
   if (run.status !== "completed") return [`CI ${run.status}`];
   if (run.conclusion !== "success") return [`CI ${run.conclusion}`];
+  const age = Date.parse(f.checkedAt) - Date.parse(run.created_at);
+  if (!(age >= 0 && age <= POLICY.runMaxHours * 3_600_000))
+    return [`CI ran more than ${POLICY.runMaxHours} hours ago`];
   const jobs = f.jobs[run.id] ?? [];
   const out: string[] = [];
   for (const name of POLICY.jobs) {
@@ -279,6 +338,11 @@ export function decide(f: Facts): Decision {
   // review, made against another base.
   if (f.sameHead.length > 0)
     reasons.push(`head shared with #${f.sameHead.join(", #")}`);
+  if (f.branchPulls.length > 0)
+    reasons.push(`branch also used by #${f.branchPulls.join(", #")}`);
+  if (f.retargeted) reasons.push("base changed since it opened");
+  if (f.testMerge !== "ok")
+    reasons.push(`test merge ${f.testMerge}, not of main and the head`);
 
   if (!f.filesComplete) reasons.push("file list incomplete");
   else if (f.files.length === 0) reasons.push("no files");
@@ -307,10 +371,9 @@ export function decide(f: Facts): Decision {
 
 type Get = (path: string) => Promise<unknown>;
 
-// GitHub lists at most 3000 files for a pull request, 100 a page.
-const FILE_PAGES = 30;
+// GitHub's compare lists at most 300 files.
+const COMPARE_FILES_MAX = 300;
 const PAGE_MAX = 10;
-const BASES_MAX = 5;
 
 type Raw = Record<string, unknown>;
 const obj = (v: unknown): Raw => (v && typeof v === "object" ? (v as Raw) : {});
@@ -319,6 +382,26 @@ const app = (v: unknown) => {
   const slug = obj(v).slug;
   return typeof slug === "string" ? { slug } : null;
 };
+
+// Read again just before the merge, since the merge call guards only the
+// head: what would refuse it now, if it changed since it was judged.
+export function changedSince(judged: PullFacts, now: unknown): string[] {
+  const pr = obj(now);
+  const out: string[] = [];
+  if (str(pr.state) !== "open") out.push("closed since judged");
+  if (pr.draft === true) out.push("made a draft since judged");
+  if (str(obj(pr.base).ref) !== judged.base.ref)
+    out.push("base changed since judged");
+  if (str(obj(pr.head).sha) !== judged.head.sha)
+    out.push("head moved since judged");
+  if (!Array.isArray(pr.labels)) out.push("labels unreadable");
+  const labels = (Array.isArray(pr.labels) ? pr.labels : []).map((l) =>
+    str(obj(l).name),
+  );
+  if (labels.includes(POLICY.optOutLabel))
+    out.push(`labelled ${POLICY.optOutLabel} since judged`);
+  return out;
+}
 
 async function pages(
   get: Get,
@@ -349,11 +432,53 @@ export async function gather(
   const sha = str(head.sha);
   const baseSha = str(base.sha);
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("no head commit");
-  const files = await pages(
-    get,
-    `/repos/${repo}/pulls/${number}/files`,
-    FILE_PAGES,
-  );
+  // What merging brings, read against main itself rather than the pull
+  // request's base, which its author can change while this runs. That many
+  // files counts as cut short.
+  const compareFiles = async (from: string, to: string) => {
+    const cmp = obj(await get(`/repos/${repo}/compare/${from}...${to}`));
+    const list = Array.isArray(cmp.files) ? cmp.files.map(obj) : null;
+    return {
+      items: list ?? [],
+      complete: list !== null && list.length < COMPARE_FILES_MAX,
+    };
+  };
+  const fromMain = await compareFiles(POLICY.base, sha);
+  // A head with more than one merge base with main (say, the author's own
+  // merge of two old main commits) can hide from that compare a file the
+  // merge still changes. GitHub's test merge has main's tip and the head as
+  // parents, so comparing it with main's tip is exactly what merging
+  // brings; the files of both count.
+  const mergeSha = str(pr.merge_commit_sha);
+  let testMerge: Facts["testMerge"] = "missing";
+  let fromMerge = { items: [] as Raw[], complete: true };
+  if (/^[0-9a-f]{40}$/.test(mergeSha)) {
+    const tip = str(
+      obj(obj(await get(`/repos/${repo}/branches/${POLICY.base}`)).commit).sha,
+    );
+    const commit = obj(await get(`/repos/${repo}/commits/${mergeSha}`));
+    const ps = (Array.isArray(commit.parents) ? commit.parents : []).map((x) =>
+      str(obj(x).sha),
+    );
+    testMerge =
+      ps.length === 2 &&
+      ps[0] === tip &&
+      ps[1] === sha &&
+      /^[0-9a-f]{40}$/.test(tip)
+        ? "ok"
+        : "stale";
+    if (testMerge === "ok") fromMerge = await compareFiles(tip, mergeSha);
+  }
+  const seen = new Set<string>();
+  const files = {
+    items: [...fromMain.items, ...fromMerge.items].filter((f) => {
+      const key = JSON.stringify([f.filename, f.status, f.previous_filename]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }),
+    complete: fromMain.complete && fromMerge.complete,
+  };
   const runsPage = await pages(
     get,
     `/repos/${repo}/actions/runs?head_sha=${sha}&event=pull_request`,
@@ -365,6 +490,9 @@ export async function gather(
     path: str(r.path),
     event: str(r.event),
     head_sha: str(r.head_sha),
+    head_branch: str(r.head_branch),
+    head_repo: str(obj(r.head_repository).full_name),
+    created_at: str(r.created_at),
     status: str(r.status),
     conclusion: typeof r.conclusion === "string" ? r.conclusion : null,
     pulls: (Array.isArray(r.pull_requests) ? r.pull_requests : []).map((x) =>
@@ -381,6 +509,17 @@ export async function gather(
   const associated = await pages(
     get,
     `/repos/${repo}/commits/${sha}/pulls`,
+    PAGE_MAX,
+  );
+  const events = await pages(
+    get,
+    `/repos/${repo}/issues/${number}/events`,
+    PAGE_MAX,
+  );
+  const branchHead = encodeURIComponent(`${owner(repo)}:${str(head.ref)}`);
+  const sameBranch = await pages(
+    get,
+    `/repos/${repo}/pulls?state=all&head=${branchHead}`,
     PAGE_MAX,
   );
 
@@ -421,6 +560,18 @@ export async function gather(
     runsComplete: runsPage.complete,
     jobs: {},
     // A list cut short could hide one, so it counts as shared.
+    branchPulls: sameBranch.complete
+      ? sameBranch.items
+          .map((x) => Number(x.number))
+          .filter((n) => n !== number)
+      : [0],
+    retargeted:
+      !events.complete ||
+      // base_ref_changed, and automatic_base_change_succeeded when a base
+      // branch merged and GitHub moved the pull request on, among others.
+      events.items.some((e) => /^(automatic_)?base_/.test(str(e.event))),
+    testMerge,
+    checkedAt: new Date().toISOString(),
     sameHead: associated.complete
       ? associated.items
           .filter(
@@ -457,22 +608,25 @@ export async function gather(
       : [];
   }
 
-  // Which main commits the head's verdicts were read against. Main holds
-  // one when comparing it to main as it is now says main is ahead or the
-  // same. (The pull request's own base.sha can lag behind main, so a review
-  // read against a newer main would wrongly fail against it.)
-  const bases = new Set<string>();
-  for (const c of facts.comments) {
-    const v = parseVerdict(c);
-    if (v?.head === sha) bases.add(v.base);
-  }
-  if (facts.pull.base.ref === POLICY.base) {
-    for (const b of [...bases].slice(0, BASES_MAX)) {
+  // Whether main holds the commit the deciding verdict was read against:
+  // comparing it to main as it is now says main is ahead or the same. (The
+  // pull request's own base.sha can lag behind main.) Only that verdict's,
+  // so no one else's comment can add a call, and a commit GitHub can't
+  // find counts as not on main.
+  const v = facts.commentsComplete
+    ? verdictFor(facts.comments, sha, owner(repo))
+    : null;
+  if (v?.kind === "clean" && facts.pull.base.ref === POLICY.base) {
+    let held = false;
+    try {
       const cmp = obj(
-        await get(`/repos/${repo}/compare/${b}...${POLICY.base}`),
+        await get(`/repos/${repo}/compare/${v.base}...${POLICY.base}`),
       );
-      facts.onMain[b] = cmp.status === "ahead" || cmp.status === "identical";
+      held = cmp.status === "ahead" || cmp.status === "identical";
+    } catch {
+      held = false;
     }
+    facts.onMain[v.base] = held;
   }
   return facts;
 }
@@ -520,7 +674,12 @@ async function main(): Promise<void> {
   const lines = [
     `### Auto-merge: #${number} at ${facts.pull.head.sha.slice(0, 12)}`,
   ];
-  if (decision.merge) {
+  const late = decision.merge
+    ? changedSince(facts.pull, await get(`/repos/${repo}/pulls/${number}`))
+    : [];
+  if (decision.merge && late.length > 0) {
+    lines.push("Not merged:", ...late.map((r) => `- ${r}`));
+  } else if (decision.merge) {
     // sha makes GitHub refuse if the head moved after it was judged.
     const r = await call("PUT", `/repos/${repo}/pulls/${number}/merge`, {
       merge_method: "squash",

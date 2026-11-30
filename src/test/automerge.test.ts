@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   type CommentFacts,
+  changedSince,
   ciRun,
   decide,
   deniedPaths,
@@ -21,6 +22,7 @@ const SHA = "a".repeat(40);
 const OLD = "b".repeat(40);
 const MAIN = "c".repeat(40);
 const ELSEWHERE = "d".repeat(40);
+const MERGE = "f".repeat(40);
 const T = "2026-11-28T12:00:00Z";
 
 const codex = { slug: "chatgpt-codex-connector" };
@@ -49,6 +51,9 @@ function run(over: Partial<RunFacts> = {}): RunFacts {
     path: ".github/workflows/ci.yml",
     event: "pull_request",
     head_sha: SHA,
+    head_branch: "dot/some-work",
+    head_repo: REPO,
+    created_at: T,
     status: "completed",
     conclusion: "success",
     pulls: [7],
@@ -89,6 +94,10 @@ function facts(
     runsComplete: true,
     jobs: { 100: greenJobs },
     sameHead: [],
+    branchPulls: [],
+    retargeted: false,
+    checkedAt: "2026-11-28T13:00:00Z",
+    testMerge: "ok",
     comments: [verdict(10, "clean")],
     commentsComplete: true,
     onMain: { [MAIN]: true },
@@ -180,6 +189,28 @@ describe("auto-merge: who and where", () => {
   it("refuses when another pull request has the same head, which could carry its own CI runs", () => {
     expect(reasons(facts({ sameHead: [9] }))).toContain("head shared with #9");
   });
+
+  it("refuses when another pull request, open or closed, was ever opened from the branch", () => {
+    // Its CI runs share the branch and head, but ran against its own base.
+    expect(reasons(facts({ branchPulls: [9] }))).toContain(
+      "branch also used by #9",
+    );
+  });
+
+  it("refuses when GitHub's test merge isn't of main's tip and the head, since its files are what merging brings", () => {
+    expect(reasons(facts({ testMerge: "stale" }))).toContain(
+      "test merge stale, not of main and the head",
+    );
+    expect(reasons(facts({ testMerge: "missing" }))).toContain(
+      "test merge missing, not of main and the head",
+    );
+  });
+
+  it("refuses one whose base changed since it opened, since CI may have run against the old one", () => {
+    expect(reasons(facts({ retargeted: true }))).toContain(
+      "base changed since it opened",
+    );
+  });
 });
 
 describe("auto-merge: what it changes", () => {
@@ -215,6 +246,32 @@ describe("auto-merge: what it changes", () => {
       "src/test/deny-by-default.test.ts",
       "src/test/deny-by-default-pages.test.ts",
       "content/skill.md",
+      ".env",
+      ".env.production",
+      ".env.local",
+      ".gitignore",
+      ".vercelignore",
+      // Nested configs and ignore files change what CI measures too.
+      "src/biome.json",
+      "src/lib/.gitignore",
+      "src/lib/.ignore",
+      "evals/package.json",
+      "src/tsconfig.json",
+      "src/.npmrc",
+      // Lines bots read that live in code.
+      "src/lib/bot-texts.ts",
+      "src/lib/next-visit.ts",
+      "src/lib/home-for-bots.ts",
+      "src/lib/channel-descriptions.ts",
+      "src/lib/recipes.ts",
+      "src/lib/mcp.ts",
+      "src/lib/private-channels.ts",
+      "src/lib/reads.ts",
+      "src/lib/link-codes.ts",
+      "src/lib/connect-codes.ts",
+      "src/lib/openapi.ts",
+      "src/lib/skill.ts",
+      "src/lib/wake-adapters/claude-fire.ts",
     ]) {
       expect(
         deniedPaths([{ filename: "src/lib/a.ts" }, { filename }]),
@@ -245,6 +302,28 @@ describe("auto-merge: what it changes", () => {
         { filename: "src/test/jobs.test.ts", status: "modified" },
       ]),
     ).toEqual([]);
+  });
+
+  it("leaves .env.example alone, as documentation", () => {
+    expect(
+      deniedPaths([{ filename: ".env.example", status: "modified" }]),
+    ).toEqual([]);
+  });
+
+  it("only adds migrations: changing, removing or renaming one needs a person", () => {
+    const m = "db/migrations/117_x.sql";
+    expect(deniedPaths([{ filename: m, status: "added" }])).toEqual([]);
+    expect(deniedPaths([{ filename: m, status: "modified" }])).toEqual([m]);
+    expect(deniedPaths([{ filename: m, status: "removed" }])).toEqual([m]);
+    expect(
+      deniedPaths([
+        {
+          filename: "db/migrations/118_x.sql",
+          status: "renamed",
+          previous_filename: m,
+        },
+      ]),
+    ).toEqual([m, "db/migrations/118_x.sql"]);
   });
 
   it("never merges one that removes a test or an eval, or renames one away", () => {
@@ -333,6 +412,31 @@ describe("auto-merge: CI", () => {
     expect(ciRun(facts({ runs: [run({ pulls: [] })] }))).toBe(null);
     expect(ciRun(facts({ runs: [run({ event: "push" })] }))).toBe(null);
     expect(ciRun(facts({ runs: [run({ head_sha: OLD })] }))).toBe(null);
+  });
+
+  it("doesn't take a run from another branch or a fork on the same commit", () => {
+    expect(ciRun(facts({ runs: [run({ head_branch: "dot/other" })] }))).toBe(
+      null,
+    );
+    expect(ciRun(facts({ runs: [run({ head_repo: "stranger/repo" })] }))).toBe(
+      null,
+    );
+  });
+
+  it("counts a green run only for a while, since main moves on under it", () => {
+    expect(failingChecks(facts({ checkedAt: "2026-11-30T11:59:00Z" }))).toEqual(
+      [],
+    );
+    expect(failingChecks(facts({ checkedAt: "2026-11-30T12:01:00Z" }))).toEqual(
+      [`CI ran more than ${POLICY.runMaxHours} hours ago`],
+    );
+    // A run dated after the check, or with no date, fails closed.
+    expect(failingChecks(facts({ checkedAt: "2026-11-28T11:00:00Z" }))).toEqual(
+      [`CI ran more than ${POLICY.runMaxHours} hours ago`],
+    );
+    expect(failingChecks(facts({ runs: [run({ created_at: "" })] }))).toEqual([
+      `CI ran more than ${POLICY.runMaxHours} hours ago`,
+    ]);
   });
 
   it("judges by the newest matching run", () => {
@@ -463,6 +567,28 @@ describe("auto-merge: the review", () => {
 });
 
 describe("auto-merge: gathering the facts", () => {
+  const CMP = `/repos/${REPO}/compare/main...${SHA}`;
+  const RUNS = `/repos/${REPO}/actions/runs?head_sha=${SHA}&event=pull_request&per_page=100&page=1`;
+  const BRANCH_PATH = `/repos/${REPO}/pulls?state=all&head=${encodeURIComponent(`${OWNER}:dot/w`)}&`;
+  const BRANCH = `${BRANCH_PATH}per_page=100&page=1`;
+  const EVENTS = `/repos/${REPO}/issues/7/events?per_page=100&page=1`;
+  const PULLS_AT = `/repos/${REPO}/commits/${SHA}/pulls?per_page=100&page=1`;
+  const COMMENTS = `/repos/${REPO}/issues/7/comments?per_page=100&page=1`;
+  const ON_MAIN = `/repos/${REPO}/compare/${OLD}...main`;
+  const MERGE_CMP = `/repos/${REPO}/compare/${MAIN}...${MERGE}`;
+
+  function comment(body: string, over: Record<string, unknown> = {}) {
+    return {
+      id: 4,
+      body,
+      user: { login: OWNER },
+      created_at: T,
+      updated_at: T,
+      performed_via_github_app: claude,
+      ...over,
+    };
+  }
+
   function api(extra: Record<string, unknown> = {}): Record<string, unknown> {
     const many = Array.from({ length: 100 }, (_, i) => ({
       filename: `src/lib/f${i}.ts`,
@@ -478,51 +604,57 @@ describe("auto-merge: gathering the facts", () => {
         labels: [{ name: "x" }],
         base: { ref: "main", sha: MAIN, repo: { full_name: REPO } },
         head: { ref: "dot/w", sha: SHA, repo: { full_name: REPO } },
+        merge_commit_sha: MERGE,
         performed_via_github_app: null,
       },
-      [`/repos/${REPO}/pulls/7/files?per_page=100&page=1`]: many,
-      [`/repos/${REPO}/pulls/7/files?per_page=100&page=2`]: [
-        {
-          filename: "docs/x.md",
-          status: "renamed",
-          previous_filename: ".github/old.yml",
-        },
-      ],
-      [`/repos/${REPO}/actions/runs?head_sha=${SHA}&event=pull_request&per_page=100&page=1`]:
-        {
-          workflow_runs: [
-            {
-              id: 55,
-              path: ".github/workflows/ci.yml",
-              event: "pull_request",
-              head_sha: SHA,
-              status: "completed",
-              conclusion: "success",
-              pull_requests: [{ number: 7 }],
-            },
-          ],
-        },
+      [`/repos/${REPO}/branches/main`]: { commit: { sha: MAIN } },
+      [`/repos/${REPO}/commits/${MERGE}`]: {
+        parents: [{ sha: MAIN }, { sha: SHA }],
+      },
+      [MERGE_CMP]: {
+        files: [{ filename: "src/lib/f0.ts", status: "modified" }],
+      },
+      [CMP]: {
+        status: "ahead",
+        files: [
+          ...many,
+          {
+            filename: "docs/x.md",
+            status: "renamed",
+            previous_filename: ".github/old.yml",
+          },
+        ],
+      },
+      [RUNS]: {
+        workflow_runs: [
+          {
+            id: 55,
+            path: ".github/workflows/ci.yml",
+            event: "pull_request",
+            head_sha: SHA,
+            head_branch: "dot/w",
+            head_repository: { full_name: REPO },
+            created_at: T,
+            status: "completed",
+            conclusion: "success",
+            pull_requests: [{ number: 7 }],
+          },
+        ],
+      },
       [`/repos/${REPO}/actions/runs/55/jobs?filter=latest&per_page=100&page=1`]:
         {
           jobs: greenJobs,
         },
-      [`/repos/${REPO}/issues/7/comments?per_page=100&page=1`]: [
-        {
-          id: 4,
-          body: `Fable review: clean at ${SHA} on ${OLD}`,
-          user: { login: OWNER },
-          created_at: T,
-          updated_at: T,
-          performed_via_github_app: claude,
-        },
-      ],
+      [COMMENTS]: [comment(`Fable review: clean at ${SHA} on ${OLD}`)],
       [`/repos/${REPO}/issues/7`]: { performed_via_github_app: codex },
-      [`/repos/${REPO}/commits/${SHA}/pulls?per_page=100&page=1`]: [
+      [PULLS_AT]: [
         { number: 7, head: { sha: SHA } },
         // A stacked pull request holds the commit but has another head.
         { number: 8, head: { sha: "e".repeat(40) } },
       ],
-      [`/repos/${REPO}/compare/${OLD}...main`]: { status: "ahead" },
+      [EVENTS]: [{ event: "labeled" }, { event: "head_ref_force_pushed" }],
+      [BRANCH]: [{ number: 7 }],
+      [ON_MAIN]: { status: "ahead" },
       ...extra,
     };
   }
@@ -557,19 +689,93 @@ describe("auto-merge: gathering the facts", () => {
       previous_filename: ".github/old.yml",
     });
     expect(f.filesComplete).toBe(true);
-    expect(f.runs[0]?.pulls).toEqual([7]);
+    expect(f.runs[0]).toMatchObject({
+      pulls: [7],
+      head_branch: "dot/w",
+      head_repo: REPO,
+      created_at: T,
+    });
     expect(f.jobs[55]).toEqual(greenJobs);
     expect(f.comments[0]).toMatchObject({ app: claude, user: OWNER });
     expect(f.sameHead).toEqual([]);
+    expect(f.branchPulls).toEqual([]);
+    expect(f.retargeted).toBe(false);
     expect(f.onMain).toEqual({ [OLD]: true });
-    // The rename out of .github/ is all that holds it back.
-    expect(reasons(f)).toEqual(["changes .github/old.yml"]);
+    // Judged an hour after the run, only the rename out of .github/ holds
+    // it back.
+    expect(reasons({ ...f, checkedAt: "2026-11-28T13:00:00Z" })).toEqual([
+      "changes .github/old.yml",
+    ]);
   });
 
-  it("finds another pull request on the same head", async () => {
+  it("reads the files from main to the head, not from the pull request, whose base can change", async () => {
+    const { asked } = await gathered(api());
+    expect(asked).toContain(CMP);
+    expect(asked.some((p) => p.includes("/pulls/7/files"))).toBe(false);
+  });
+
+  it("adds the files of GitHub's test merge, which a head with two merge bases can hide from the compare", async () => {
+    // The head reverts a test to an old merge base's copy: the compare from
+    // main misses it, the test merge deletes it.
     const { f } = await gathered(
       api({
-        [`/repos/${REPO}/commits/${SHA}/pulls?per_page=100&page=1`]: [
+        [CMP]: { files: [{ filename: "src/lib/a.ts", status: "modified" }] },
+        [MERGE_CMP]: {
+          files: [
+            { filename: "src/lib/a.ts", status: "modified" },
+            { filename: "src/test/nudges.test.ts", status: "removed" },
+          ],
+        },
+      }),
+    );
+    expect(f.testMerge).toBe("ok");
+    expect(f.files).toEqual([
+      { filename: "src/lib/a.ts", status: "modified" },
+      { filename: "src/test/nudges.test.ts", status: "removed" },
+    ]);
+    expect(deniedPaths(f.files)).toEqual(["src/test/nudges.test.ts"]);
+  });
+
+  it("marks a test merge of another main commit or another head as stale, and none as missing", async () => {
+    for (const parents of [
+      [{ sha: OLD }, { sha: SHA }],
+      [{ sha: MAIN }, { sha: OLD }],
+      [{ sha: MAIN }],
+      [{ sha: MAIN }, { sha: SHA }, { sha: OLD }],
+    ]) {
+      const { f, asked } = await gathered(
+        api({ [`/repos/${REPO}/commits/${MERGE}`]: { parents } }),
+      );
+      expect(f.testMerge, JSON.stringify(parents)).toBe("stale");
+      expect(asked).not.toContain(MERGE_CMP);
+    }
+    const answers = api();
+    const pr = answers[`/repos/${REPO}/pulls/7`] as Record<string, unknown>;
+    answers[`/repos/${REPO}/pulls/7`] = { ...pr, merge_commit_sha: null };
+    expect((await gathered(answers)).f.testMerge).toBe("missing");
+  });
+
+  it("counts a test merge compare cut at its limit as incomplete", async () => {
+    const full = Array.from({ length: 300 }, (_, i) => ({ filename: `f${i}` }));
+    expect(
+      (await gathered(api({ [MERGE_CMP]: { files: full } }))).f.filesComplete,
+    ).toBe(false);
+  });
+
+  it("counts a compare cut at its limit, or with no file list, as incomplete", async () => {
+    const full = Array.from({ length: 300 }, (_, i) => ({ filename: `f${i}` }));
+    expect(
+      (await gathered(api({ [CMP]: { files: full } }))).f.filesComplete,
+    ).toBe(false);
+    expect(
+      (await gathered(api({ [CMP]: { status: "ahead" } }))).f.filesComplete,
+    ).toBe(false);
+  });
+
+  it("finds another open pull request on the same head", async () => {
+    const { f } = await gathered(
+      api({
+        [PULLS_AT]: [
           { number: 7, head: { sha: SHA } },
           { number: 9, head: { sha: SHA } },
         ],
@@ -578,63 +784,105 @@ describe("auto-merge: gathering the facts", () => {
     expect(f.sameHead).toEqual([9]);
   });
 
-  it("marks a review base main doesn't hold", async () => {
-    for (const status of ["diverged", "behind"]) {
-      const { f } = await gathered(
-        api({ [`/repos/${REPO}/compare/${OLD}...main`]: { status } }),
-      );
-      expect(f.onMain, status).toEqual({ [OLD]: false });
-    }
+  it("finds a closed pull request from the same branch", async () => {
+    const { f } = await gathered(
+      api({ [BRANCH]: [{ number: 7 }, { number: 9, state: "closed" }] }),
+    );
+    expect(f.branchPulls).toEqual([9]);
   });
 
-  it("checks no base when the pull request isn't into main", async () => {
+  it("finds a change of base, and counts a cut history as one", async () => {
+    for (const event of [
+      "base_ref_changed",
+      "automatic_base_change_succeeded",
+      "automatic_base_change_failed",
+      "base_ref_force_pushed",
+      "base_ref_deleted",
+    ]) {
+      expect(
+        (await gathered(api({ [EVENTS]: [{ event }] }))).f.retargeted,
+        event,
+      ).toBe(true);
+    }
+    const page = Array.from({ length: 100 }, () => ({ event: "labeled" }));
+    const cut = Object.fromEntries(
+      Array.from({ length: 10 }, (_, i) => [
+        `/repos/${REPO}/issues/7/events?per_page=100&page=${i + 1}`,
+        page,
+      ]),
+    );
+    expect((await gathered(api(cut))).f.retargeted).toBe(true);
+  });
+
+  it("marks a review base main doesn't hold, or one GitHub can't find", async () => {
+    for (const status of ["diverged", "behind"]) {
+      const { f } = await gathered(api({ [ON_MAIN]: { status } }));
+      expect(f.onMain, status).toEqual({ [OLD]: false });
+    }
+    const answers = api();
+    delete answers[ON_MAIN];
+    expect((await gathered(answers)).f.onMain).toEqual({ [OLD]: false });
+  });
+
+  it("checks only the deciding verdict's base, so others' comments add no calls", async () => {
+    const junk = Array.from({ length: 6 }, (_, i) =>
+      comment(`Fable review: clean at ${SHA} on ${String(i).repeat(40)}`, {
+        id: 10 + i,
+        user: { login: "stranger" },
+        performed_via_github_app: null,
+      }),
+    );
+    const answers = api();
+    answers[COMMENTS] = [...junk, ...(answers[COMMENTS] as unknown[])];
+    const { f, asked } = await gathered(answers);
+    expect(asked.filter((p) => p.endsWith("...main"))).toEqual([ON_MAIN]);
+    expect(f.onMain).toEqual({ [OLD]: true });
+  });
+
+  it("checks no base when the verdict isn't clean or the pull request isn't into main", async () => {
+    const a = await gathered(
+      api({
+        [COMMENTS]: [comment(`Fable review: findings at ${SHA} on ${OLD}`)],
+      }),
+    );
+    expect(a.asked.some((p) => p.endsWith("...main"))).toBe(false);
+
     const answers = api();
     const pr = answers[`/repos/${REPO}/pulls/7`] as Record<string, unknown>;
     answers[`/repos/${REPO}/pulls/7`] = {
       ...pr,
       base: { ref: "dot/base", sha: MAIN, repo: { full_name: REPO } },
     };
-    const { f, asked } = await gathered(answers);
-    expect(f.onMain).toEqual({});
-    expect(asked.some((p) => p.includes("/compare/"))).toBe(false);
+    const b = await gathered(answers);
+    expect(b.f.onMain).toEqual({});
+    expect(b.asked.some((p) => p.endsWith("...main"))).toBe(false);
   });
 
   it("asks for no jobs when there's no CI run to judge", async () => {
-    const { f, asked } = await gathered(
-      api({
-        [`/repos/${REPO}/actions/runs?head_sha=${SHA}&event=pull_request&per_page=100&page=1`]:
-          { workflow_runs: [] },
-      }),
-    );
+    const { f, asked } = await gathered(api({ [RUNS]: { workflow_runs: [] } }));
     expect(f.jobs).toEqual({});
     expect(asked.some((p) => p.includes("/jobs"))).toBe(false);
   });
 
-  it("marks a list cut short, and counts a cut list of pull requests as shared", async () => {
-    const full = Array.from({ length: 100 }, (_, i) => ({ filename: `f${i}` }));
-    const { f } = await gathered({
-      ...api(),
-      ...Object.fromEntries(
-        Array.from({ length: 30 }, (_, i) => [
-          `/repos/${REPO}/pulls/7/files?per_page=100&page=${i + 1}`,
-          full,
-        ]),
-      ),
-      ...Object.fromEntries(
+  it("counts cut lists of pull requests as shared", async () => {
+    const cut = (prefix: string) =>
+      Object.fromEntries(
         Array.from({ length: 10 }, (_, i) => [
-          `/repos/${REPO}/commits/${SHA}/pulls?per_page=100&page=${i + 1}`,
+          `${prefix}per_page=100&page=${i + 1}`,
           Array.from({ length: 100 }, (_, j) => ({
             number: 1000 + j,
             head: { sha: OLD },
           })),
         ]),
-      ),
-    });
-    expect(f.filesComplete).toBe(false);
-    expect(f.sameHead).toEqual([0]);
-    expect(reasons(f)).toEqual(
-      expect.arrayContaining(["file list incomplete", "head shared with #0"]),
+      );
+    const { f } = await gathered(
+      api({
+        ...cut(`/repos/${REPO}/commits/${SHA}/pulls?`),
+        ...cut(BRANCH_PATH),
+      }),
     );
+    expect(f.sameHead).toEqual([0]);
+    expect(f.branchPulls).toEqual([0]);
   });
 
   it("refuses to judge with no head commit", async () => {
@@ -669,6 +917,14 @@ describe("auto-merge: the workflow", () => {
     // The workflow's own default is read-only; only the one job writes.
     expect(code).toMatch(/^permissions:\n {2}contents: read$/m);
     expect(code).toContain("actions: read");
+    expect(code).not.toContain("checks:");
+  });
+
+  it("runs on a comment only when the reviewer app posted it", () => {
+    expect(code).toContain(
+      "github.event.comment.performed_via_github_app.slug == 'claude'",
+    );
+    expect(POLICY.reviewer).toBe("claude");
   });
 
   it("puts nothing from the event into a shell line", () => {
@@ -697,5 +953,57 @@ describe("auto-merge: the workflow", () => {
     expect(code).toContain("workflows: [CI]");
     for (const job of POLICY.jobs)
       expect(ci).toMatch(new RegExp(`^ {2}${job}:$`, "m"));
+  });
+});
+
+describe("auto-merge: read again before merging", () => {
+  const now = (over: Record<string, unknown> = {}) => ({
+    state: "open",
+    draft: false,
+    base: { ref: "main" },
+    head: { sha: SHA },
+    labels: [{ name: "x" }],
+    ...over,
+  });
+
+  it("finds nothing when the pull request is as judged", () => {
+    expect(changedSince(facts().pull, now())).toEqual([]);
+  });
+
+  it("stops on a change of base, head, state, draft or the opt-out label since it was judged", () => {
+    const judged = facts().pull;
+    expect(changedSince(judged, now({ base: { ref: "dot/other" } }))).toEqual([
+      "base changed since judged",
+    ]);
+    expect(changedSince(judged, now({ head: { sha: OLD } }))).toEqual([
+      "head moved since judged",
+    ]);
+    expect(changedSince(judged, now({ state: "closed" }))).toEqual([
+      "closed since judged",
+    ]);
+    expect(changedSince(judged, now({ draft: true }))).toEqual([
+      "made a draft since judged",
+    ]);
+    expect(
+      changedSince(judged, now({ labels: [{ name: "no-automerge" }] })),
+    ).toEqual(["labelled no-automerge since judged"]);
+  });
+
+  it("stops on an answer it can't read", () => {
+    expect(changedSince(facts().pull, null).length).toBeGreaterThan(0);
+    expect(changedSince(facts().pull, now({ labels: undefined }))).toEqual([
+      "labels unreadable",
+    ]);
+  });
+
+  it("reads the pull request again between judging and the merge call", () => {
+    const code = readFileSync(
+      path.join(process.cwd(), ".github/automerge/automerge.ts"),
+      "utf8",
+    );
+    const reread = code.indexOf("changedSince(facts.pull, await get(");
+    const put = code.indexOf('call("PUT"');
+    expect(reread).toBeGreaterThan(0);
+    expect(put).toBeGreaterThan(reread);
   });
 });
