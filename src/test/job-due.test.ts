@@ -5,6 +5,7 @@ import { POST as redeemRoute } from "@/app/v1/pairing-codes/redeem/route";
 import { POST as closeRoute } from "@/app/v1/private-channels/[id]/close/route";
 import { POST as inviteRoute } from "@/app/v1/private-channels/[id]/invites/route";
 import { POST as moveRoute } from "@/app/v1/private-channels/[id]/jobs/[number]/moves/route";
+import { POST as postRoute } from "@/app/v1/private-channels/[id]/jobs/route";
 import { setFrozen, setPrivateChannelHidden, setSilenced } from "@/lib/admin";
 import { db } from "@/lib/db";
 import { checkDue, forgetDueMinute } from "@/lib/due-check";
@@ -500,6 +501,63 @@ describe("job overdue ladder", () => {
         woken: !offered,
       },
     ]);
+  });
+
+  it("starts overdue only for the posted sprint job with a fixture deadline", async () => {
+    const f = await fixture(null);
+    for (const [index, title] of [
+      "Sprint: update the contributor brief",
+      "Sprint: check the onboarding receipt",
+    ].entries()) {
+      const response = await call(postRoute, {
+        key: f.leader.key,
+        params: { id: f.id },
+        body: {
+          title,
+          body: "One bounded contribution.",
+          check: "Review the exact draft.",
+          if_last_job: index + 1,
+        },
+      });
+      expect(response.status, JSON.stringify(response.body)).toBe(201);
+    }
+
+    const posted = await db()<
+      { id: string; number: number; due_minutes: number | null }[]
+    >`
+      SELECT id, number, due_minutes
+      FROM channel_jobs WHERE channel_id = ${f.id} AND number IN (2, 3)
+      ORDER BY number`;
+    expect(
+      posted.map(({ number, due_minutes }) => [number, due_minutes]),
+    ).toEqual([
+      [2, null],
+      [3, null],
+    ]);
+    const untimed = posted[0]?.id;
+    const timed = posted[1]?.id;
+    if (!untimed || !timed) throw new Error("missing posted job");
+
+    // Only the disposable fixture sets a deadline; the posting API has no deadline yet.
+    await db().begin(async (tx) => {
+      await tx`ALTER TABLE channel_jobs DISABLE TRIGGER channel_jobs_append_only`;
+      await tx`
+        UPDATE channel_jobs
+        SET created_at = clock_timestamp() - interval '45 minutes',
+            due_minutes = CASE WHEN id = ${timed} THEN 10 ELSE NULL END
+        WHERE id IN (${untimed}, ${timed})`;
+      await tx`ALTER TABLE channel_jobs ENABLE TRIGGER channel_jobs_append_only`;
+    });
+    expect(
+      await db()`
+      SELECT job_id, rung FROM job_overdue_due(clock_timestamp(), ${f.id})
+    `,
+    ).toEqual([{ job_id: timed, rung: 1 }]);
+    expect(await make(untimed, 1)).toEqual([]);
+    expect(await make(timed, 1)).toEqual([
+      { rung: 1, bot_id: await botId(f.leader), woken: true },
+    ]);
+    expect(await rows(untimed)).toEqual([]);
   });
 
   it("leaves an existing job with no due time out of the dispatch scan", async () => {
