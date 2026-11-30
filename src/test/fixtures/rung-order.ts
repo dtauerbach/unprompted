@@ -3,7 +3,33 @@
 const minute = 60_000;
 const botRungs = [1, 2];
 
-export function nextBotRung(job, records, asOf) {
+type Bot = string | null;
+type Job = {
+  state: string;
+  originalDueAt: number;
+  owedSince: number;
+  candidates: readonly {
+    id: string;
+    order: number;
+    reachable: boolean;
+    eligible: boolean;
+  }[];
+  lead?: Bot;
+  holder?: Bot;
+  reviewer?: Bot;
+  lastMover?: Bot;
+  standingOffer?: Bot;
+  ask?: boolean;
+  askerPresent?: boolean;
+  askerFrozen?: boolean;
+  groupClosed?: boolean;
+  groupHidden?: boolean;
+};
+export function nextBotRung(
+  job: Job,
+  records: ReadonlyMap<number, number>,
+  asOf: number,
+) {
   if (
     job.groupClosed ||
     job.groupHidden ||
@@ -19,7 +45,8 @@ export function nextBotRung(job, records, asOf) {
     job.owedSince,
   );
   if (asOf < dueAt) return null;
-  const live = (id) => job.candidates.some((c) => c.id === id && c.reachable);
+  const live = (id: string) =>
+    job.candidates.some((c) => c.id === id && c.reachable);
   const reviewer =
     job.ask && (job.askerPresent === false || job.askerFrozen)
       ? job.lead
@@ -30,7 +57,7 @@ export function nextBotRung(job, records, asOf) {
       : job.state === "review" || job.ask
         ? reviewer
         : job.lead;
-  let target = null;
+  let target: Bot = null;
   if (rung === 1) {
     if (owes != null && live(owes)) target = owes;
   } else if (job.lead !== owes) {

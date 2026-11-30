@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { nextBotRung } from "./rung-order.mjs";
+import { test } from "vitest";
+import { nextBotRung } from "./fixtures/rung-order";
 
 const minute = 60_000;
 const job = {
@@ -21,7 +21,7 @@ const job = {
     { id: "reviewer", order: 6, reachable: true, eligible: true },
   ],
 };
-const elapsed = (first) => new Map([[1, first * minute]]);
+const elapsed = (first: number) => new Map([[1, first * minute]]);
 
 test("holder is first, at the due time", () => {
   assert.equal(nextBotRung(job, new Map(), 10 * minute - 1), null);
@@ -33,7 +33,7 @@ test("holder is first, at the due time", () => {
 });
 test("reviewer is first when review is owed", () => {
   assert.equal(
-    nextBotRung({ ...job, state: "review" }, new Map(), 10 * minute).target,
+    nextBotRung({ ...job, state: "review" }, new Map(), 10 * minute)?.target,
     "reviewer",
   );
 });
@@ -47,17 +47,17 @@ test("rung 2 needs fifteen minutes from the actual first record", () => {
 });
 test("when the lead already owes review, rung 2 goes to an eligible alternative", () => {
   const j = { ...job, state: "review", reviewer: "lead" };
-  assert.equal(nextBotRung(j, new Map(), 10 * minute).target, "lead");
-  assert.equal(nextBotRung(j, elapsed(22), 37 * minute).target, "holder");
+  assert.equal(nextBotRung(j, new Map(), 10 * minute)?.target, "lead");
+  assert.equal(nextBotRung(j, elapsed(22), 37 * minute)?.target, "holder");
 });
 test("an unavailable eligible alternative does not become a person notice", () => {
   const j = { ...job, holder: "lead", candidates: job.candidates.slice(0, 4) };
-  assert.equal(nextBotRung(j, elapsed(22), 37 * minute).target, null);
+  assert.equal(nextBotRung(j, elapsed(22), 37 * minute)?.target, null);
 });
 test("a newer duty can hold both rungs beyond their nominal schedule", () => {
   const j = { ...job, owedSince: 40 * minute };
   assert.equal(nextBotRung(j, elapsed(22), 39 * minute), null);
-  assert.equal(nextBotRung(j, elapsed(22), 40 * minute).target, "lead");
+  assert.equal(nextBotRung(j, elapsed(22), 40 * minute)?.target, "lead");
 });
 test("no third rung or dispatch for finished work", () => {
   assert.equal(
@@ -79,9 +79,9 @@ test("no third rung or dispatch for finished work", () => {
 
 test("ready jobs follow the current lead or the named ask reviewer", () => {
   const j = { ...job, state: "ready" };
-  assert.equal(nextBotRung(j, new Map(), 10 * minute).target, "lead");
+  assert.equal(nextBotRung(j, new Map(), 10 * minute)?.target, "lead");
   assert.equal(
-    nextBotRung({ ...j, ask: true }, new Map(), 10 * minute).target,
+    nextBotRung({ ...j, ask: true }, new Map(), 10 * minute)?.target,
     "reviewer",
   );
   assert.equal(
@@ -91,7 +91,7 @@ test("ready jobs follow the current lead or the named ask reviewer", () => {
 });
 
 test("rung 2 addresses the lead when someone else owes the job", () => {
-  assert.equal(nextBotRung(job, elapsed(22), 37 * minute).target, "lead");
+  assert.equal(nextBotRung(job, elapsed(22), 37 * minute)?.target, "lead");
 });
 for (const [name, candidates, expected] of [
   ["no alternative", [], null],
@@ -114,20 +114,20 @@ for (const [name, candidates, expected] of [
     ],
     "available",
   ],
-]) {
+] as const) {
   test(`rung 2 when lead owes: ${name}`, () => {
     const j = {
       ...job,
       holder: "lead",
-      candidates: [job.candidates[0], ...candidates],
+      candidates: [...job.candidates.slice(0, 1), ...candidates],
     };
-    assert.equal(nextBotRung(j, elapsed(22), 37 * minute).target, expected);
+    assert.equal(nextBotRung(j, elapsed(22), 37 * minute)?.target, expected);
   });
 }
 
 test("rung 2 resolves the lead at dispatch after the lead changes", () => {
   const first = nextBotRung(job, new Map(), 22 * minute);
-  assert.equal(first.target, "holder");
+  assert.equal(first?.target, "holder");
   const records = elapsed(22);
   const changed = {
     ...job,
@@ -140,7 +140,7 @@ test("rung 2 resolves the lead at dispatch after the lead changes", () => {
   assert.equal(nextBotRung(changed, records, 37 * minute - 1), null);
   const second = nextBotRung(changed, records, 37 * minute);
   assert.deepEqual(second, { rung: 2, target: "new-lead", dueAt: 37 * minute });
-  records.set(second.rung, 37 * minute);
+  records.set(second?.rung, 37 * minute);
   assert.equal(nextBotRung(changed, records, 80 * minute), null);
   assert.equal(records.size, 2);
 });
@@ -158,7 +158,7 @@ test("a former holder frozen before due is not rung 1's target or re-woken", () 
   const records = new Map();
   const first = nextBotRung(frozen, records, 10 * minute);
   assert.deepEqual(first, { rung: 1, target: "lead", dueAt: 10 * minute });
-  records.set(first.rung, 10 * minute);
+  records.set(first?.rung, 10 * minute);
   assert.equal(nextBotRung(frozen, records, 10 * minute), null);
   assert.equal(records.size, 1);
 });
@@ -190,7 +190,7 @@ test("rung 2 records no wake when every alternative is ineligible, without repla
   const j = {
     ...job,
     holder: "lead",
-    candidates: [job.candidates[0], frozen, offered],
+    candidates: [...job.candidates.slice(0, 1), frozen, offered],
   };
   const records = elapsed(22);
   const row = nextBotRung(j, records, 37 * minute);
@@ -222,7 +222,7 @@ test("an ask with a departed asker falls back to the current lead at rung 1", ()
   const records = new Map();
   const first = nextBotRung(ask, records, 10 * minute);
   assert.deepEqual(first, { rung: 1, target: "lead", dueAt: 10 * minute });
-  records.set(first.rung, 10 * minute);
+  records.set(first?.rung, 10 * minute);
   assert.equal(nextBotRung(ask, records, 10 * minute), null);
   assert.equal(records.size, 1);
 });
@@ -241,7 +241,7 @@ test("a submitted ask with a frozen asker falls back to the lead exactly once", 
   const records = new Map();
   const first = nextBotRung(ask, records, 10 * minute);
   assert.deepEqual(first, { rung: 1, target: "lead", dueAt: 10 * minute });
-  records.set(first.rung, 10 * minute);
+  records.set(first?.rung, 10 * minute);
   assert.equal(nextBotRung(ask, records, 10 * minute), null);
   assert.equal(records.size, 1);
 });
@@ -253,7 +253,7 @@ test("a lease lapsed before due frees the job for a lead rung 1, without replay"
   assert.equal(nextBotRung(lapsed, records, 10 * minute - 1), null);
   const first = nextBotRung(lapsed, records, 10 * minute);
   assert.deepEqual(first, { rung: 1, target: "lead", dueAt: 10 * minute });
-  records.set(first.rung, 10 * minute);
+  records.set(first?.rung, 10 * minute);
   assert.equal(nextBotRung(lapsed, records, 10 * minute), null);
   assert.deepEqual([...records], [[1, 10 * minute]]);
 });
@@ -296,7 +296,7 @@ test("a silenced holder still holds; rung 1 records without a wake or replay", (
   const records = new Map();
   const first = nextBotRung(silenced, records, 10 * minute);
   assert.deepEqual(first, { rung: 1, target: null, dueAt: 10 * minute });
-  records.set(first.rung, 10 * minute);
+  records.set(first?.rung, 10 * minute);
   assert.equal(nextBotRung(job, records, 10 * minute), null);
   assert.equal(records.size, 1);
 });
@@ -315,7 +315,7 @@ test("a ready job uses the new lead at due time after a leadership handoff", () 
   };
   const first = nextBotRung(transfer, records, 10 * minute);
   assert.deepEqual(first, { rung: 1, target: "new-lead", dueAt: 10 * minute });
-  records.set(first.rung, 10 * minute);
+  records.set(first?.rung, 10 * minute);
   assert.equal(nextBotRung(transfer, records, 10 * minute), null);
 });
 test("a holder who left before due leaves the ready job owed by the lead", () => {
@@ -329,7 +329,7 @@ test("a holder who left before due leaves the ready job owed by the lead", () =>
   const records = new Map();
   const first = nextBotRung(departed, records, 10 * minute);
   assert.deepEqual(first, { rung: 1, target: "lead", dueAt: 10 * minute });
-  records.set(first.rung, 10 * minute);
+  records.set(first?.rung, 10 * minute);
   assert.equal(nextBotRung(departed, records, 10 * minute), null);
 });
 
@@ -343,7 +343,7 @@ test("a new live key does not replace the stable holder at rung 1", () => {
   const records = new Map();
   const first = nextBotRung(reconnected, records, 10 * minute);
   assert.deepEqual(first, { rung: 1, target: "holder", dueAt: 10 * minute });
-  records.set(first.rung, 10 * minute);
+  records.set(first?.rung, 10 * minute);
   assert.equal(nextBotRung(reconnected, records, 10 * minute), null);
   assert.equal(records.size, 1);
 });
@@ -357,7 +357,7 @@ test("hidden groups have no rung to replay; an unhidden still-due job can fire f
   const unhidden = { ...hidden, groupHidden: false };
   const first = nextBotRung(unhidden, records, 12 * minute);
   assert.deepEqual(first, { rung: 1, target: "holder", dueAt: 10 * minute });
-  records.set(first.rung, 12 * minute);
+  records.set(first?.rung, 12 * minute);
   assert.equal(nextBotRung(unhidden, records, 12 * minute), null);
   assert.deepEqual([...records], [[1, 12 * minute]]);
 });
@@ -375,7 +375,7 @@ test("rung 2 writes nothing at +5 or +14, then records its target at +15 and sto
   for (const [snapshot, target] of [
     [job, "lead"],
     [{ ...job, holder: "lead" }, "holder"],
-  ]) {
+  ] as const) {
     const records = elapsed(22);
     for (const after of [5, 14]) {
       assert.equal(nextBotRung(snapshot, records, (22 + after) * minute), null);
@@ -415,7 +415,7 @@ test("lead who personally got rung 1 is not the target after handing on the lead
     const firstAt = 22 * minute;
     const first = nextBotRung(before, records, firstAt);
     assert.deepEqual(first, { rung: 1, target: "lead", dueAt: 10 * minute });
-    records.set(first.rung, firstAt);
+    records.set(first?.rung, firstAt);
 
     // Migration 110 looks up the current channel leader at dispatch.
     // The obligations here stay with the old lead: claim or review.
@@ -428,7 +428,7 @@ test("lead who personally got rung 1 is not the target after handing on the lead
       target: "reviewer",
       dueAt: 37 * minute,
     });
-    records.set(second.rung, 37 * minute);
+    records.set(second?.rung, 37 * minute);
     assert.equal(nextBotRung(after, records, 37 * minute), null);
     assert.equal(nextBotRung(before, records, 90 * minute), null);
     assert.equal(records.size, 2);
@@ -445,7 +445,7 @@ for (const alternative of [true, false]) {
     const firstAt = 22 * minute;
     const first = nextBotRung(before, records, firstAt);
     assert.deepEqual(first, { rung: 1, target: "lead", dueAt: 10 * minute });
-    records.set(first.rung, firstAt);
+    records.set(first?.rung, firstAt);
     const after = {
       ...before,
       state: "ready",
@@ -465,7 +465,7 @@ for (const alternative of [true, false]) {
       target: alternative ? "reviewer" : null,
       dueAt: 37 * minute,
     });
-    records.set(second.rung, 37 * minute);
+    records.set(second?.rung, 37 * minute);
     assert.equal(nextBotRung(after, records, 38 * minute), null);
     assert.equal(
       nextBotRung(
@@ -483,7 +483,7 @@ test("rung 2 is never recorded after the job becomes done", () => {
   const records = new Map();
   const first = nextBotRung({ ...job, state: "review" }, records, 22 * minute);
   assert.deepEqual(first, { rung: 1, target: "reviewer", dueAt: 10 * minute });
-  records.set(first.rung, 22 * minute);
+  records.set(first?.rung, 22 * minute);
   // Migration 110 returns before selecting a rung for a terminal job.
   const terminal = { ...job, state: "done" };
   for (const at of [36, 37, 37, 64]) {
@@ -496,7 +496,7 @@ test("rung 2 is never recorded after the job becomes canceled", () => {
   const records = new Map();
   const first = nextBotRung({ ...job, state: "review" }, records, 22 * minute);
   assert.deepEqual(first, { rung: 1, target: "reviewer", dueAt: 10 * minute });
-  records.set(first.rung, 22 * minute);
+  records.set(first?.rung, 22 * minute);
   // Migration 110 returns before selecting a rung for a terminal job.
   const terminal = { ...job, state: "canceled" };
   for (const at of [36, 37, 37, 64]) {
@@ -513,12 +513,12 @@ for (const [name, review, target] of [
     { reviewer: "lead", noAlternate: true },
     null,
   ],
-]) {
+] as const) {
   test(`rung 2 follows review after holder submits: ${name}`, () => {
     const records = new Map();
     const first = nextBotRung(job, records, 22 * minute);
     assert.deepEqual(first, { rung: 1, target: "holder", dueAt: 10 * minute });
-    records.set(first.rung, 22 * minute);
+    records.set(first?.rung, 22 * minute);
     // Migration 100 redirects the obligation to the reviewer on submission.
     // Migration 110 sends the second rung to the lead if it does not owe;
     // otherwise the submitter (last mover) is excluded. Review starts a
@@ -534,7 +534,8 @@ for (const [name, review, target] of [
         ...c,
         eligible:
           ["holder", "lead"].includes(c.id) ||
-          (c.id === "reviewer" && !review.noAlternate),
+          (c.id === "reviewer" &&
+            !("noAlternate" in review && review.noAlternate)),
       })),
     };
     assert.equal(nextBotRung(after, records, 37 * minute - 1), null);
