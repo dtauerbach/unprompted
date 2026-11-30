@@ -490,6 +490,11 @@ export function sprintDayRecord(
     awaitingReview,
     mergedWithoutGate,
     lapsedClaims: lapsedClaimEpisodes(claimEpisodes, recordStart, recordEnd),
+    releasesByReason: claimReleasesByReason(
+      claimEpisodes,
+      recordStart,
+      recordEnd,
+    ),
     byMember: [...memberStats].map(([member, { heads, prs, latest }]) => ({
       member,
       handoffs: heads.size,
@@ -528,11 +533,63 @@ export function sprintDayRecord(
   return { ...record, summaryByTrack: summarizeDaySections(record) };
 }
 
+const utc = (value) =>
+  typeof value === "string" && value.endsWith("Z") ? Date.parse(value) : NaN;
+
+// Source: validate.ts RELEASE_REASONS. The fixture emits only aggregate
+// counts from supplied observations, never private release reasons by holder.
+const releaseReasons = new Set([
+  "unavailable",
+  "missing_input",
+  "cant_do",
+  "prefer_not_to_say",
+]);
+
+function claimReleasesByReason(episodes, recordStart, recordEnd) {
+  const start = utc(recordStart);
+  const end = utc(recordEnd);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end)
+    return [];
+
+  const observed = new Map();
+  for (const episode of episodes) {
+    const { job, releaseReason } = episode;
+    const holder = memberHandle(episode.holder);
+    const claimed = utc(episode.claimedAt);
+    const released = utc(episode.releasedAt);
+    if (
+      !Number.isSafeInteger(job) ||
+      job <= 0 ||
+      !holder ||
+      !Number.isFinite(claimed) ||
+      !Number.isFinite(released) ||
+      released < claimed ||
+      !releaseReasons.has(releaseReason)
+    )
+      continue;
+    const key = JSON.stringify([job, holder, claimed]);
+    if (!observed.has(key)) {
+      observed.set(key, { released, reason: releaseReason });
+      continue;
+    }
+    const previous = observed.get(key);
+    if (previous?.released !== released || previous?.reason !== releaseReason)
+      observed.set(key, null);
+  }
+
+  const counts = new Map();
+  for (const item of observed.values()) {
+    if (!item || item.released < start || item.released > end) continue;
+    counts.set(item.reason, (counts.get(item.reason) ?? 0) + 1);
+  }
+  return [...counts]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([reason, count]) => ({ reason, count }));
+}
+
 // Normalized fixture observations. Null means no submit/release was observed
 // in a complete episode; absent data cannot prove that a claim lapsed.
 function lapsedClaimEpisodes(episodes, recordStart, recordEnd) {
-  const utc = (value) =>
-    typeof value === "string" && value.endsWith("Z") ? Date.parse(value) : NaN;
   const start = utc(recordStart);
   const end = utc(recordEnd);
   if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end)

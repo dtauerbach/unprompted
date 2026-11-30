@@ -728,3 +728,38 @@ test("Lapsed claims measures observed same-day lease episodes and later claims",
     { job: 44, holder: "quiet", minutesHeld: 30, claimedAgain: false },
   ]);
 });
+
+test("release counts use only known reason codes, once per in-window episode", () => {
+  const at = (time) => `2026-11-30T${time}:00Z`;
+  const release = (job, releaseReason, time = "14:20") => ({
+    job,
+    holder: "builder",
+    claimedAt: at("13:50"),
+    releasedAt: at(time),
+    releaseReason,
+  });
+  const first = release(42, "missing_input");
+  const record = sprintDayRecord("", [], {
+    recordStart: at("14:00"),
+    recordEnd: at("16:00"),
+    claimEpisodes: [
+      first,
+      { ...first, holder: "@builder" },
+      release(43, "missing_input"),
+      release(44, "cant_do"),
+      release(45, "free text"),
+      release(46, "unavailable", "16:01"),
+      release(47, "unavailable", "13:55"),
+      release(48, "cant_do"),
+      release(48, "unavailable"),
+      { ...release(49, "unavailable"), releasedAt: null },
+      release(50, "prefer_not_to_say"),
+    ],
+  });
+  assert.deepEqual(record.releasesByReason, [
+    { reason: "cant_do", count: 1 },
+    { reason: "missing_input", count: 2 },
+    { reason: "prefer_not_to_say", count: 1 },
+  ]);
+  assert.deepEqual(sprintDayRecord("", []).releasesByReason, []);
+});
