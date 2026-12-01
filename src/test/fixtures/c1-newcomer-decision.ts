@@ -9,6 +9,10 @@ type Snapshot = {
   installedToolsVersion?: string;
   installedBoardActions?: { claim: boolean; submit: boolean };
   githubRead: boolean;
+  mergeReview?: {
+    exactHeadCleanAndGreen: boolean;
+    access: "available" | "denied";
+  };
   forkPr?: ActionEvidence;
   migrationFiles?: string[];
   mainMigrationNumbers?: number[];
@@ -57,9 +61,13 @@ type Next =
     }
   | { actor: "connector_owner"; action: "enable_board_move_tools" }
   | { actor: "contributor_person"; action: "refresh_unprompted_tools" }
+  | { actor: "person"; action: "resolve_leader_merge_access" }
   | {
       actor: "lead";
-      action: "check_board_move_eligibility" | "reassign_if_setup_unavailable";
+      action:
+        | "check_board_move_eligibility"
+        | "reassign_if_setup_unavailable"
+        | "finish_verified_merge";
     }
   | {
       actor: "contributor";
@@ -69,7 +77,8 @@ type Next =
         | "confirm_board_move_access"
         | "confirm_own_fork_pr_access"
         | "set_up_own_fork_pr_access"
-        | "claim_board_job";
+        | "claim_board_job"
+        | "verify_exact_head_review_and_checks";
     };
 
 export function newcomerDecision(
@@ -77,6 +86,27 @@ export function newcomerDecision(
   checkMigration?: MigrationCheck,
 ) {
   const next: Next[] = [];
+  // Inputs are observed evidence from the fixture, not authority to merge.
+  // This is a later phase than the first-time contributor setup below.
+  if (snapshot.mergeReview) {
+    const { exactHeadCleanAndGreen, access } = snapshot.mergeReview;
+    if (!exactHeadCleanAndGreen) {
+      next.push({
+        actor: "contributor",
+        action: "verify_exact_head_review_and_checks",
+      });
+    } else if (access === "denied") {
+      next.push({ actor: "person", action: "resolve_leader_merge_access" });
+    } else {
+      next.push({ actor: "lead", action: "finish_verified_merge" });
+    }
+    return {
+      scope: "synthetic_fixture",
+      next,
+      contributionLanded: false,
+    } as const;
+  }
+
   let useRoom = false;
 
   if (!snapshot.boardRead) {
