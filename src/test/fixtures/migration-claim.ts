@@ -106,6 +106,8 @@ export function checkMigrationBranch({
 }
 
 export function parseMigrationPlan(line: string) {
+  // One complete pasted plan line, never a claim assembled across lines.
+  if (/[\r\n\u2028\u2029]/.test(line)) return { errors: [line] };
   const match =
     /^\s*(?:-\s*)?Migrations:\s*claim the number first\s*\(([^)]+)\)\.?\s*$/i.exec(
       line,

@@ -367,3 +367,109 @@ test("suggests 999 when it is the final available three-digit number", () => {
     },
   );
 });
+
+test("an exact plan claim cannot reuse a checked-in migration number or match a label suffix", () => {
+  const file = "107_example.sql";
+  const existing = ["db/migrations/107_old.sql"];
+  for (const [claimLabel, paths] of [
+    ["#14", existing],
+    ["14", []],
+  ] as const) {
+    assert.deepEqual(
+      checkMigrationPlanClaim({
+        file,
+        line: migrationLine,
+        claimLabel,
+        existing: paths,
+      }),
+      { file, number: 107, status: "clash", nextFree: 117 },
+    );
+  }
+});
+
+test("the branch checker includes slot 999 when it is the last free number", () => {
+  const file = "120_x.sql";
+  assert.deepEqual(
+    checkMigrationBranch({
+      claimant: "contributor",
+      existing: [],
+      claims: [],
+      floor: 999,
+      files: [file],
+      openDrafts: [],
+    }),
+    [{ file, number: 120, status: "unclaimed", nextFree: 999 }],
+  );
+});
+
+test("malformed files never collide with each other or with another draft", () => {
+  const files = [
+    "bad.sql",
+    "worse.sql",
+    "19_x.sql",
+    "119_x.sql.bak",
+    "119_x.sql\n",
+  ];
+  assert.deepEqual(
+    checkMigrationBranch({
+      ...fixture,
+      files,
+      openDrafts: [{ draft: "other", files: ["garbled.sql"] }],
+    }),
+    files.map((file) => ({
+      file,
+      number: null,
+      status: "invalid filename",
+      nextFree: null,
+    })),
+  );
+});
+
+test("a pasted plan rejects short numbers, run-on claims, and a built-in reserved floor", () => {
+  const file = "107_example.sql";
+  for (const [line, entry] of [
+    [migrationLine.replace("next free 117", "next free 17"), "next free 17"],
+    [migrationLine.replace("108 #16", "17 #16"), "17 #16"],
+    [migrationLine.replace("108 #16", "1085 #16"), "1085 #16"],
+    [migrationLine.replace("108 #16", "108#16"), "108#16"],
+    ["(next free 104; 105-106 reserved; 107 #14)", "next free 104"],
+  ] as const) {
+    const wrapped = line.startsWith("(")
+      ? `Migrations: claim the number first ${line}`
+      : line;
+    assert.deepEqual(
+      checkMigrationPlanClaim({ file, line: wrapped, claimLabel: "#14" }),
+      { file, status: "invalid plan", entries: [entry] },
+    );
+  }
+});
+
+test("only the complete, single Migrations line can supply claims", () => {
+  const file = "107_example.sql";
+  for (const line of [
+    `junk ${migrationLine}`,
+    `${migrationLine} junk`,
+    migrationLine.replace("116 later fixture", "116 later\nfixture"),
+    migrationLine.replace("Migrations:", "Migrations:\n"),
+    migrationLine.replace("108 #16", "108\u2028#16"),
+  ]) {
+    assert.deepEqual(
+      checkMigrationPlanClaim({ file, line, claimLabel: "#14" }),
+      { file, status: "invalid plan", entries: [line] },
+    );
+  }
+});
+
+test("invalid plan evidence preserves malformed text and each duplicate once", () => {
+  assert.deepEqual(parseMigrationPlan("noise").errors, ["noise"]);
+  assert.deepEqual(
+    parseMigrationPlan(migrationLine.replace("101-104", "104-101")).errors,
+    ["104-101 reserved"],
+  );
+  assert.deepEqual(
+    parseMigrationPlan(
+      migrationLine.replace("108 #16, 116 later fixture", "107 #16, 107 #17"),
+    ).errors,
+    ["107 #14", "107 #16", "107 #17"],
+  );
+});
