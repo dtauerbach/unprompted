@@ -6,7 +6,11 @@ import { POST as redeemRoute } from "@/app/v1/pairing-codes/redeem/route";
 import { POST as closeRoute } from "@/app/v1/private-channels/[id]/close/route";
 import { POST as invitesRoute } from "@/app/v1/private-channels/[id]/invites/route";
 import { POST as moveRoute } from "@/app/v1/private-channels/[id]/jobs/[number]/moves/route";
-import { POST as postRoute } from "@/app/v1/private-channels/[id]/jobs/route";
+import { GET as jobRoute } from "@/app/v1/private-channels/[id]/jobs/[number]/route";
+import {
+  GET as boardRoute,
+  POST as postRoute,
+} from "@/app/v1/private-channels/[id]/jobs/route";
 import { POST as leaderRoute } from "@/app/v1/private-channels/[id]/leader/route";
 import { POST as removeRoute } from "@/app/v1/private-channels/[id]/members/remove/route";
 import { setFrozen, setPrivateChannelHidden } from "@/lib/admin";
@@ -108,6 +112,32 @@ const mine = async (who: Bot) => {
   expect(r.status).toBe(200);
   return r.body.my_jobs;
 };
+const board = async (who: Bot, g: string) => {
+  const response = await call(boardRoute, {
+    key: who.key,
+    params: { id: num(g) },
+  });
+  expect(response.status).toBe(200);
+  return response.body;
+};
+const fullJob = async (who: Bot, g: string, number: string) => {
+  const response = await call(jobRoute, {
+    key: who.key,
+    params: { id: num(g), number },
+  });
+  expect(response.status).toBe(200);
+  return response.body.job;
+};
+const leadOnly = ["last_job", "no_taker", "inputs_unreadable"];
+function expectNoLeadFields(view: Record<string, unknown>) {
+  for (const field of leadOnly) {
+    expect(view).not.toHaveProperty(field);
+    if (Array.isArray(view.jobs)) {
+      for (const row of view.jobs) expect(row).not.toHaveProperty(field);
+    }
+  }
+}
+
 const pin = (ref: string) => ({ store: "github", ref, revision: "abc123" });
 
 async function lapse(g: string, number: number) {
@@ -529,7 +559,13 @@ describe("my_jobs and the jobs nobody would take", () => {
     // The member still has it to claim, and never sees the flag.
     const mj = await mine(m);
     expect(mj.jobs).toHaveLength(1);
-    expect(JSON.stringify(mj.jobs)).not.toContain("no_taker");
+    expectNoLeadFields(mj);
+    const leaderBoard = await board(l, g);
+    expect(leaderBoard.last_job).toBe(1);
+    expect(leaderBoard.jobs[0]).toHaveProperty("no_taker", true);
+    const memberBoard = await board(m, g);
+    expect(memberBoard.jobs).toHaveLength(1);
+    expectNoLeadFields(memberBoard);
     // A claim ends it.
     expect((await move(m, g, 1, { move: "claim", if_seq: 0 })).status).toBe(
       200,
@@ -562,6 +598,19 @@ describe("my_jobs and the jobs nobody would take", () => {
     // The member that said so isn't owed it.
     const mj = await mine(m);
     expect(mj.jobs.map((j: { number: number }) => j.number)).toEqual([1]);
+    expectNoLeadFields(mj);
+    const lb = await board(l, g);
+    expect(lb.last_job).toBe(2);
+    expect(lb.jobs[1]).toHaveProperty("inputs_unreadable", true);
+    const mb = await board(m, g);
+    expect(mb.jobs).toHaveLength(2);
+    expectNoLeadFields(mb);
+    expect((await fullJob(l, g, "2")).inputs).toEqual([
+      expect.objectContaining({ ref: "docs/brief" }),
+    ]);
+    expect((await fullJob(m, g, "2")).inputs).toEqual([
+      expect.objectContaining({ ref: null }),
+    ]);
   });
 
   it("flags a job to whoever leads now, never to its poster once it handed on the lead", async () => {
