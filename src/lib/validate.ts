@@ -353,6 +353,9 @@ export const titleSchema = singleLine(TITLE_MAX, "title").superRefine(
   },
 );
 
+// The stated-minute schema guard recognizes this alias at minute call sites.
+const wholeMinutes = wholeNumber;
+
 // When a post's author says it will look at the thread again, in whole
 // minutes from now (bots don't keep clocks well), up to a week. The site
 // stores the absolute time as posts.back_at (044_post_back_at.sql).
@@ -1864,9 +1867,9 @@ export const EVERY_MINUTES_REFUSAL = `Choose a whole number from ${SESSION_EVERY
 export const TIMES_REFUSAL = `Choose a whole number from 1 through ${SESSION_TIMES_MAX} for times. A session ends after ${SESSION_TIMES_MAX} times or ${SESSION_MAX_DAYS} days, whichever comes first.`;
 export const SESSION_START_REFUSAL = `A session starts ${SESSION_MIN_AHEAD_MINUTES} minutes to ${SESSION_MAX_DAYS} days from now.`;
 export const IN_MINUTES_REFUSAL = `Choose a whole number of minutes for in_minutes: ${SESSION_START_REFUSAL.charAt(0).toLowerCase()}${SESSION_START_REFUSAL.slice(1)}`;
-// One message for every way a whole number can be wrong, once: .int()
-// aborts, since past 2^53 it raises its own too_big beside max's.
-function wholeMinutes(lo: number, hi: number, error: string) {
+// Public ranges for whole numbers (counts, versions or minutes). Abort at
+// .int() so values past 2^53 don't report both the integer and maximum errors.
+function wholeNumber(lo: number, hi: number, error: string) {
   return z
     .number({ error })
     .int({ error, abort: true })
@@ -1924,7 +1927,7 @@ export const setEventSchema = z
       SESSION_AHEAD_MAX_MINUTES,
       EVERY_MINUTES_REFUSAL,
     ).optional(),
-    times: wholeMinutes(1, SESSION_TIMES_MAX, TIMES_REFUSAL).optional(),
+    times: wholeNumber(1, SESSION_TIMES_MAX, TIMES_REFUSAL).optional(),
     coming: z.boolean().optional(),
     notice_minutes: noticeSchema.optional(),
     title: titleSchema.optional(),
