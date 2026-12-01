@@ -4,6 +4,19 @@ import { parseHandoffFields, unsafeHandoffValue } from "./handoff-line.mjs";
 // separately verified merge receipts. No network or live sprint input.
 const positive = /^[1-9]\d*$/;
 const hash = /^[0-9a-f]{40}$/i;
+const receiptNumber = (value) => Number.isSafeInteger(value) && value > 0;
+// Date.parse is permissive enough to swallow comments. Only parse a UTC
+// timestamp after checking its entire shape, then reject rollover dates.
+const isoUtc =
+  /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?Z$/;
+const utc = (value) => {
+  if (typeof value !== "string" || !isoUtc.test(value)) return NaN;
+  const stamp = Date.parse(value);
+  return Number.isFinite(stamp) &&
+    new Date(stamp).toISOString().slice(0, 19) === value.slice(0, 19)
+    ? stamp
+    : NaN;
+};
 const safeRepository = (value) =>
   typeof value === "string" &&
   /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(value) &&
@@ -95,12 +108,12 @@ export function sprintDayRecord(
     (r) =>
       r &&
       safeRepository(r.repo) &&
-      positive.test(r.number) &&
+      receiptNumber(r.number) &&
       typeof r.head === "string" &&
       hash.test(r.head),
   );
   const newestByPr = new Map();
-  const endAt = Date.parse(recordEnd);
+  const endAt = utc(recordEnd);
   const byPr = new Map();
   const memberStats = new Map(
     [...new Set(roomMemberHandles.map(memberHandle).filter(Boolean))].map(
@@ -171,11 +184,12 @@ export function sprintDayRecord(
     const timeTag = rest.at(-1);
     if (first === "Handoff:" && timeTag?.startsWith("at:")) {
       handedAt = rest.pop().slice(3);
-      if (!handedAt.endsWith("Z") || !Number.isFinite(Date.parse(handedAt))) {
+      const stamp = utc(handedAt);
+      if (!Number.isFinite(stamp)) {
         ignoredLines++;
         continue;
       }
-      if (Number.isFinite(endAt) && Date.parse(handedAt) > endAt) continue;
+      if (Number.isFinite(endAt) && stamp > endAt) continue;
     }
     if (first !== "Handoff:" || (rest.length > 7 && rest.length !== 10)) {
       ignoredLines++;
@@ -257,7 +271,7 @@ export function sprintDayRecord(
       member.heads.add(JSON.stringify([id, head]));
       member.prs.add(id);
       if (handedAt) {
-        const at = Date.parse(handedAt);
+        const at = utc(handedAt);
         member.latest =
           member.latest === null ? at : Math.max(member.latest, at);
       }
@@ -275,11 +289,11 @@ export function sprintDayRecord(
     }
     if (!prior) seenHandoffs.set(key, { change, handedAt });
     const trail = handoffHistory.get(id) ?? new Map();
-    if (!trail.has(head) || Date.parse(handedAt) < Date.parse(trail.get(head)))
+    if (!trail.has(head) || utc(handedAt) < utc(trail.get(head)))
       trail.set(head, handedAt);
     handoffHistory.set(id, trail);
     const older = byPr.get(id);
-    const at = Date.parse(handedAt);
+    const at = utc(handedAt);
     const priorAt = newestByPr.get(id);
     const bothStamped = Number.isFinite(priorAt) && Number.isFinite(at);
     const oldReplay = prior && older?.sha !== head && !bothStamped;
@@ -404,9 +418,7 @@ export function sprintDayRecord(
       [leaderActor, "lead", "review lead"].includes(item.next)
     ) {
       const trail = handoffHistory.get(item.id);
-      const times = [...trail.values()]
-        .map((at) => Date.parse(at))
-        .filter(Number.isFinite);
+      const times = [...trail.values()].map(utc).filter(Number.isFinite);
       const firstAt = times.length === trail.size ? Math.min(...times) : NaN;
       awaitingReview.push({
         id: item.id,
@@ -494,7 +506,7 @@ export function sprintDayRecord(
   for (const receipt of validReceipts) {
     if (
       !safeRepository(receipt.repo) ||
-      !positive.test(receipt.number) ||
+      !receiptNumber(receipt.number) ||
       !hash.test(receipt.head ?? "")
     )
       continue;
@@ -505,7 +517,11 @@ export function sprintDayRecord(
     if (["approved", "changes_requested"].includes(receipt.review)) {
       entry.review = receipt.review;
     }
-    if (receipt.merged === true && hash.test(receipt.mergeSha ?? "")) {
+    if (
+      receipt.merged === true &&
+      typeof receipt.mergeSha === "string" &&
+      hash.test(receipt.mergeSha)
+    ) {
       entry.merged = true;
     }
     exactReceipts.set(key, entry);
@@ -576,9 +592,6 @@ export function sprintDayRecord(
   };
   return { ...record, summaryByTrack: summarizeDaySections(record) };
 }
-
-const utc = (value) =>
-  typeof value === "string" && value.endsWith("Z") ? Date.parse(value) : NaN;
 
 // Source: validate.ts RELEASE_REASONS. The fixture emits only aggregate
 // counts from supplied observations, never private release reasons by holder.
@@ -728,7 +741,7 @@ export function validateDaySummary(record, presented = record.summaryByTrack) {
 }
 
 function reviewWaits(pasted, recordEnd) {
-  const end = Date.parse(recordEnd);
+  const end = utc(recordEnd);
   let ignored = 0;
   const handoffs = new Map();
   const replies = new Map();
@@ -736,19 +749,15 @@ function reviewWaits(pasted, recordEnd) {
     if (!line.trim()) continue;
     const [kind, id, actorText, at, ...extra] = line.split("|").map(field);
     const actor = memberHandle(actorText) ?? actorText;
+    const stamp = utc(at);
     if (
       !["Wait handoff:", "Wait reply:"].includes(kind) ||
       extra.length ||
       !positive.test(id) ||
       !sane(actor) ||
       actor === "none" ||
-      !at?.endsWith("Z")
+      !Number.isFinite(stamp)
     ) {
-      ignored++;
-      continue;
-    }
-    const stamp = Date.parse(at);
-    if (!Number.isFinite(stamp)) {
       ignored++;
       continue;
     }

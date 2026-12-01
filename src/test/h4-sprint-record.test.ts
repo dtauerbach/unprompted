@@ -1035,3 +1035,161 @@ test("omits unsafe file paths and option-supplied member handles from records", 
   );
   assert.ok(!JSON.stringify(x).includes(sample));
 });
+
+test("strict UTC handoff tags never echo comments in a conflicting change", () => {
+  const sample = `pair_${"a".repeat(26)}`;
+  const valid = "2026-01-01T14:00:00.123Z";
+  const other = line("contribution").replace("| docs |", "| new docs |");
+  const first = `${line("contribution")} | at:${valid}`;
+  const bad = `01 Jan 2026 (${sample}) 14:10:00 GMT Z`;
+  const x = sprintDayRecord(
+    [first, `${other} | at:${bad}`, `${other} | at:2026-02-30T14:00:00Z`],
+    [],
+  );
+  assert.equal(x.ignoredLines, 2);
+  assert.deepEqual(x.friction, []);
+  assert.equal(x.handoffs[0]?.change, "docs");
+  assert.ok(!JSON.stringify(x).includes(sample));
+  const control = sprintDayRecord(
+    [first, `${other} | at:2026-01-01T14:10:00Z`],
+    [],
+  );
+  assert.match(control.friction[0]?.issue ?? "", /14:00:00\.123Z.*14:10:00Z/);
+});
+
+test("applies strict UTC input to waits, record bounds and claim episode times", () => {
+  const bad = "01 Jan 2026 (a note) 14:10:00 GMT Z";
+  const start = "2026-01-01T14:00:00Z";
+  const end = "2026-01-01T15:00:00Z";
+  const episode = {
+    job: 7,
+    holder: "builder",
+    claimedAt: start,
+    leaseUntil: "2026-01-01T14:30:00Z",
+    submittedAt: null,
+    releasedAt: null,
+  };
+  const x = sprintDayRecord([], [], {
+    recordStart: start,
+    recordEnd: end,
+    waitLines: `Wait handoff: | 7 | builder | ${bad}`,
+    claimEpisodes: [
+      { ...episode, claimedAt: bad },
+      { ...episode, job: 8, leaseUntil: bad },
+      { ...episode, job: 9, submittedAt: bad },
+      { ...episode, job: 10, releasedAt: bad, releaseReason: "unavailable" },
+      { ...episode, job: 11 },
+    ],
+  });
+  assert.equal(x.ignoredLines, 1);
+  assert.deepEqual(x.waits, []);
+  assert.deepEqual(
+    x.lapsedClaims.map(({ job }) => job),
+    [11],
+  );
+  assert.deepEqual(x.releasesByReason, []);
+  for (const bounds of [
+    { recordStart: bad, recordEnd: end },
+    { recordStart: start, recordEnd: bad },
+  ]) {
+    assert.deepEqual(
+      sprintDayRecord([], [], { ...bounds, claimEpisodes: [episode] })
+        .lapsedClaims,
+      [],
+    );
+  }
+});
+
+test.each([
+  ["number", 1],
+  ["head", 2],
+  ["scope", 3],
+  ["change", 4],
+  ["blocker", 5],
+  ["next actor", 6],
+])("does not copy credential text from handoff %s", (_, index) => {
+  const sample = `conn_${"a".repeat(26)}`;
+  const fields = line("contribution").split("|");
+  fields[index + 1] = sample;
+  const x = sprintDayRecord([fields.join("|")], [merge()]);
+  assert.deepEqual(x.landed, []);
+  assert.deepEqual(x.handoffs, []);
+  assert.ok(!JSON.stringify(x).includes(sample));
+});
+
+test("ignores a receipt with a nonnumeric PR number even if its coercion looks valid", () => {
+  const number = ["7"] as unknown as number;
+  const x = sprintDayRecord([line("contribution")], [merge({ number })]);
+  assert.deepEqual(x.landed, []);
+  assert.deepEqual(x.mergedWithoutGate, []);
+});
+
+const hiddenCode = `own_${"a".repeat(22)}`;
+const evidenceTime = "2026-01-01T14:00:00Z";
+
+test.each([
+  [
+    "handoff job tag",
+    `${line("contribution")} | job:${hiddenCode} | by:builder | via:room`,
+  ],
+  ["handoff member tag", tagged("room", 7, hiddenCode)],
+  ["handoff source tag", tagged(hiddenCode, 7, "builder")],
+  ["claim source", claimLine(hiddenCode, 7)],
+  ["claim job", `Claim: | room | ${hiddenCode} | builder`],
+  ["claim actor", claimLine("room", 7, hiddenCode)],
+  ["friction issue", `Friction: ${hiddenCode} | Next: builder`],
+  ["friction kind", `Friction: [${hiddenCode}] blocked | Next: builder`],
+  ["friction next actor", `Friction: blocked | Next: ${hiddenCode}`],
+])("does not copy an unsafe %s", (_, evidence) => {
+  const x = sprintDayRecord([evidence], []);
+  assert.equal(x.ignoredLines, 1);
+  assert.ok(!JSON.stringify(x).includes(hiddenCode));
+});
+
+test.each([
+  ["CI repository", 1],
+  ["CI number", 2],
+  ["CI head", 3],
+  ["CI state", 4],
+  ["CI run ID", 5],
+])("ignores malformed %s without echoing it", (_, index) => {
+  const fields = ["CI:", "upstream/project", "7", sha, "success", "701"];
+  fields[index] = hiddenCode;
+  const x = sprintDayRecord([line("contribution")], [], {
+    ciLines: fields.join(" | "),
+  });
+  assert.equal(x.ignoredLines, 1);
+  assert.equal(x.noGreenRun[0]?.ciRunId, "none");
+  assert.ok(!JSON.stringify(x).includes(hiddenCode));
+});
+
+test.each([
+  ["wait ID", 1],
+  ["wait actor", 2],
+  ["wait timestamp", 3],
+])("ignores malformed %s without echoing it", (_, index) => {
+  const fields = ["Wait handoff:", "7", "builder", evidenceTime];
+  fields[index] = hiddenCode;
+  const x = sprintDayRecord([], [], {
+    recordEnd: "2026-01-01T15:00:00Z",
+    waitLines: fields.join(" | "),
+  });
+  assert.equal(x.ignoredLines, 1);
+  assert.deepEqual(x.waits, []);
+  assert.ok(!JSON.stringify(x).includes(hiddenCode));
+});
+
+test.each([
+  "repo",
+  "number",
+  "head",
+  "scope",
+  "mergeSha",
+] as const)("does not copy malformed receipt %s into a reported PR", (field) => {
+  const overrides = { [field]: hiddenCode } as Partial<
+    Parameters<typeof sprintDayRecord>[1][number]
+  >;
+  const x = sprintDayRecord([line("contribution")], [merge(overrides)]);
+  assert.deepEqual(x.landed, []);
+  assert.ok(!JSON.stringify(x).includes(hiddenCode));
+});
