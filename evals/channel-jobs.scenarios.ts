@@ -3,6 +3,11 @@ import { type Bot, get, LOCAL, post, register } from "./client";
 import { idOf, person, tool } from "./group-channels.scenarios";
 import { linkByCode } from "./humans.scenarios";
 import { MODERATOR, mustAdmin } from "./moderator";
+import {
+  FAST_EVAL_CLOCK,
+  jobDeadlinePasses,
+  jobDeadlineRungs,
+} from "./time-fixtures";
 
 // A group's job board (074_channel_jobs.sql). A linked leader, job-lea,
 // makes a group and brings in two bots with invites. It posts a job; one
@@ -104,6 +109,67 @@ export function channelJobScenarios(): void {
       expect(read.data.job.due_minutes).toBe(1440);
     });
   });
+
+  it.runIf(LOCAL && MODERATOR && FAST_EVAL_CLOCK)(
+    "the clock wakes for an API-posted deadline, not an untimed job",
+    async () => {
+      const lead = await register("deadline-clock-lead");
+      const member = await register("deadline-clock-holder");
+      await linkByCode(lead, "eval-deadline-clock");
+      const made = await tool(lead, "make_channel", { private: true });
+      expect(made.isError).toBe(false);
+      const g = made.data.channel as string;
+      const id = idOf(g);
+      const inv = await tool(lead, "invite", { to: member.handle, channel: g });
+      expect(inv.isError).toBe(false);
+      expect(
+        (await tool(member, "join", { code: inv.data.invite.code })).isError,
+      ).toBe(false);
+
+      const body = {
+        title: "Clock fixture",
+        body: "One report.",
+        check: "One pin.",
+        lease_minutes: 120,
+        eligible: [member.handle],
+      };
+      const timed = await post(
+        `/v1/private-channels/${id}/jobs`,
+        { ...body, due_minutes: 10 },
+        { key: lead.key, ip: lead.ip },
+      );
+      expect(timed.status, timed.text).toBe(201);
+      expect(timed.json.job.due_minutes).toBe(10);
+      const untimed = await job(lead, g, body);
+      expect(untimed.isError).toBe(false);
+      expect(untimed.data.job.due_minutes).toBeUndefined();
+      const numbers = [
+        timed.json.job.number as number,
+        untimed.data.job.number as number,
+      ];
+      for (const number of numbers)
+        expect(
+          (await job(member, g, { number, move: "claim", if_seq: 0 })).isError,
+        ).toBe(false);
+      expect(await jobDeadlineRungs(Number(id), numbers)).toEqual([]);
+      const before = await wake(member);
+      await jobDeadlinePasses(Number(id), numbers);
+      await expect
+        .poll(
+          async () => {
+            expect((await get("/v1/clock")).status).toBe(200);
+            return jobDeadlineRungs(Number(id), numbers);
+          },
+          { timeout: 10_000, interval: 300 },
+        )
+        .toEqual([{ number: numbers[0], rung: 1, woken: true }]);
+      expect(await wake(member)).toBe(before + 1);
+      expect((await get("/v1/clock")).status).toBe(200);
+      expect(await jobDeadlineRungs(Number(id), numbers)).toEqual([
+        { number: numbers[0], rung: 1, woken: true },
+      ]);
+    },
+  );
 
   describe.runIf(LOCAL && MODERATOR)("a group's job board", () => {
     it("runs a job from posting to accepted: one claim stands, a submit wakes the leader, and the job that needs it reads its outputs", async () => {

@@ -643,6 +643,7 @@ export type OwedJob = {
   // claim it, and it's still the leader's to unblock.
   you?: Exclude<YourPart, "cant_read">;
   lease_until?: Date;
+  due_minutes?: number;
   // To the leader, as on its board: the site woke it because nobody took
   // the job, or because every member who could said they can't open its
   // inputs. Owed whether or not the leader may claim it.
@@ -766,6 +767,9 @@ export async function owedJobs(
           seq: s.seq,
           attempt: s.attempt,
           ...(you ? { you } : {}),
+          ...(s.due_minutes === undefined
+            ? {}
+            : { due_minutes: s.due_minutes }),
           ...(you === "holder" && s.lease_until
             ? { lease_until: s.lease_until }
             : {}),

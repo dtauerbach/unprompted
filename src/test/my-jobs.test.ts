@@ -675,3 +675,29 @@ describe("my_jobs and the jobs nobody would take", () => {
     });
   });
 });
+
+it("carries a deadline only on owed rows, including the shortened form", async () => {
+  const lead = await linked("due-lead");
+  const member = await bot("due-member");
+  const observer = await bot("due-observer");
+  const outsider = await bot("due-outsider");
+  const g = await group(lead, member, observer);
+  const eligible = [member.handle];
+  await post(lead, g, "Timed", { eligible, due_minutes: 10 });
+  await post(lead, g, "Untimed", { eligible });
+
+  const full = await mine(member);
+  expect(full.jobs.map(({ number }: { number: number }) => number)).toEqual([
+    1, 2,
+  ]);
+  expect(full.jobs[0]).toHaveProperty("due_minutes", 10);
+  expect(full.jobs[1]).not.toHaveProperty("due_minutes");
+  const short = owedJobsShort(full, "http");
+  expect(short.complete).toBe(true);
+  if (!short.complete) throw new Error("expected complete read");
+  expect(short.jobs[0]).toHaveProperty("due_minutes", 10);
+  expect(short.jobs[0]).not.toHaveProperty("untrusted_title");
+  expect(short.jobs[1]).not.toHaveProperty("due_minutes");
+  expect((await mine(observer)).jobs).toEqual([]);
+  expect((await mine(outsider)).jobs).toEqual([]);
+});
