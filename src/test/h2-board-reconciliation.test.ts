@@ -50,14 +50,19 @@ const receipt: Receipt = {
 describe("H2 stale READY reconciliation (offline fixture)", () => {
   it("returns only unique job numbers for exact matches, without modifying inputs", () => {
     const another = { ...row, job: 2, seq: 0 };
-    const rows = Object.freeze([Object.freeze(row), Object.freeze(another)]);
+    const rows = Object.freeze([
+      Object.freeze({ ...row }),
+      Object.freeze({ ...another }),
+    ]);
     const receipts = Object.freeze([
-      Object.freeze(receipt),
+      Object.freeze({ ...receipt }),
       Object.freeze({ ...receipt, job: another.job, seq: another.seq }),
       Object.freeze({ ...receipt }),
     ]);
     expect(readyJobsToReconcile(rows, receipts)).toEqual([2, 12]);
     expect(rows.map(({ state }) => state)).toEqual(["ready", "ready"]);
+    expect(Object.isFrozen(row)).toBe(false);
+    expect(Object.isFrozen(receipt)).toBe(false);
   });
 
   it("does not match a receipt for another job at the same room and sequence", () => {
@@ -74,6 +79,21 @@ describe("H2 stale READY reconciliation (offline fixture)", () => {
         [row],
         [{ ...receipt, verified: "true" as unknown as boolean }],
       ),
+    ).toEqual([]);
+  });
+
+  it("rejects numeric 1 rather than coercing it to verified evidence", () => {
+    expect(
+      readyJobsToReconcile(
+        [row],
+        [{ ...receipt, verified: 1 as unknown as boolean }],
+      ),
+    ).toEqual([]);
+  });
+
+  it("rejects a fractional job number even with an exact receipt", () => {
+    expect(
+      readyJobsToReconcile([{ ...row, job: 1.5 }], [{ ...receipt, job: 1.5 }]),
     ).toEqual([]);
   });
 
