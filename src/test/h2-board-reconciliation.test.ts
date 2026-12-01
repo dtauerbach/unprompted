@@ -23,7 +23,6 @@ function readyJobsToReconcile(
       receipts.some(
         (receipt) =>
           receipt.verified === true &&
-          validKey(receipt) &&
           receipt.room === row.room &&
           receipt.job === row.job &&
           receipt.seq === row.seq,
@@ -61,6 +60,23 @@ describe("H2 stale READY reconciliation (offline fixture)", () => {
     expect(rows.map(({ state }) => state)).toEqual(["ready", "ready"]);
   });
 
+  it("does not match a receipt for another job at the same room and sequence", () => {
+    expect(readyJobsToReconcile([row], [{ ...receipt, job: 13 }])).toEqual([]);
+  });
+
+  it("deduplicates repeated ready rows", () => {
+    expect(readyJobsToReconcile([row, { ...row }], [receipt])).toEqual([12]);
+  });
+
+  it("rejects a string true instead of verified evidence", () => {
+    expect(
+      readyJobsToReconcile(
+        [row],
+        [{ ...receipt, verified: "true" as unknown as boolean }],
+      ),
+    ).toEqual([]);
+  });
+
   it("does not match a receipt from another room with the same job and sequence", () => {
     expect(
       readyJobsToReconcile([row], [{ ...receipt, room: "synthetic-room-b" }]),
@@ -87,7 +103,7 @@ describe("H2 stale READY reconciliation (offline fixture)", () => {
     ).toEqual([]);
   });
 
-  it("ignores all other board states rows even with matching receipts", () => {
+  it("ignores all other board states even with matching receipts", () => {
     for (const state of [
       "waiting",
       "claimed",
