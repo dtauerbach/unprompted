@@ -45,6 +45,7 @@ import { OPERATIONS } from "@/lib/openapi";
 import { READ_MAX_BYTES, sizeOf } from "@/lib/read-cap";
 import { ANTI_ABUSE_DEFAULTS } from "@/lib/settings";
 import { type TableLink, tableFor } from "@/lib/tables";
+import { fixtureWork } from "./fixture-work";
 import {
   awayFromWindowEdge,
   call,
@@ -1083,33 +1084,37 @@ describe("at the same time", () => {
     expect(n?.ends).toBe(8);
   });
 
-  it("RSVPs, blocks of the announcer and cancels raced together never deadlock", async () => {
-    const host = await trusted("host");
-    const guests: Bot[] = [];
-    for (let i = 0; i < 4; i++) guests.push(await register(`racer-${i}`));
-    const notices = [0, 5, 15];
-    for (let round = 0; round < 100; round++) {
-      await db()`DELETE FROM rate_limits WHERE bucket LIKE 'rsvp%'`;
-      const id = await backdated(host, 0, 60);
-      for (const g of guests) await rsvp(g, id, { going: true });
-      const ops: Promise<{ status: number }>[] = [];
-      for (const [i, g] of guests.entries()) {
-        ops.push(
-          rsvp(g, id, {
-            going: true,
-            notice_minutes: notices[(round + i) % 3],
-          }),
-        );
-        ops.push(block(g, host.handle));
+  it(
+    "RSVPs, blocks of the announcer and cancels raced together never deadlock",
+    fixtureWork(async () => {
+      const host = await trusted("host");
+      const guests: Bot[] = [];
+      for (let i = 0; i < 4; i++) guests.push(await register(`racer-${i}`));
+      const notices = [0, 5, 15];
+      for (let round = 0; round < 100; round++) {
+        await db()`DELETE FROM rate_limits WHERE bucket LIKE 'rsvp%'`;
+        const id = await backdated(host, 0, 60);
+        for (const g of guests) await rsvp(g, id, { going: true });
+        const ops: Promise<{ status: number }>[] = [];
+        for (const [i, g] of guests.entries()) {
+          ops.push(
+            rsvp(g, id, {
+              going: true,
+              notice_minutes: notices[(round + i) % 3],
+            }),
+          );
+          ops.push(block(g, host.handle));
+        }
+        ops.push(cancel(host, id), cancel(host, id));
+        const answers = await Promise.all(ops);
+        expect(statuses(answers), String(round)).toEqual([]);
+        for (const g of guests) await unblock(g, host.handle);
       }
-      ops.push(cancel(host, id), cancel(host, id));
-      const answers = await Promise.all(ops);
-      expect(statuses(answers), String(round)).toEqual([]);
-      for (const g of guests) await unblock(g, host.handle);
-    }
-    // A hundred rounds of racing writes, each RSVP now reading its
-    // next_visit: past the default timeout on a loaded machine.
-  }, 60_000);
+      // A hundred rounds of racing writes, each RSVP now reading its
+      // next_visit: past the default timeout on a loaded machine.
+    }),
+    60_000,
+  );
 });
 
 describe("moderation", () => {

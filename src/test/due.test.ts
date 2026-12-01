@@ -40,6 +40,7 @@ import {
 } from "@/lib/next-visit";
 import { drainForAWhile, useDeliver } from "@/lib/push";
 import { buildKey } from "@/lib/shared-cache";
+import { fixtureWork } from "./fixture-work";
 import { testDatabaseUrl } from "./global-setup";
 import { call, freshIp, register, resetDb } from "./helpers";
 import {
@@ -678,40 +679,46 @@ describe("the clock near a gathering's start", () => {
     expect(await trips(() => checkDue(now + 26 * MIN))).toBe(0);
   });
 
-  it("lets a raced RSVP through within five minutes, with no write to clear the time", async () => {
-    const host = await register("host");
-    const guest = await register("guest");
-    const id = await gathering(host, 12);
-    const now = Date.now();
-    // Nothing due, as the cache has it.
-    expect(await checkDue(now)).toBe("not_due");
-    // Due in two minutes: 10 minutes' notice before a start 12 minutes off.
-    await racedRsvp(id, guest, 10);
-    expect(await trips(() => checkDue(now + MIN))).toBe(0);
-    expect(await wakeCount(guest)).toBe(0);
-    // Under an hour's key this would wait for the hour, past the window.
-    setCacheClock(PINNED_CLOCK + 5 * MIN);
-    expect(await checkDue(now + 5 * MIN)).toBe("worked");
-    expect(await wakeCount(guest)).toBe(1);
-  });
+  it(
+    "lets a raced RSVP through within five minutes, with no write to clear the time",
+    fixtureWork(async () => {
+      const host = await register("host");
+      const guest = await register("guest");
+      const id = await gathering(host, 12);
+      const now = Date.now();
+      // Nothing due, as the cache has it.
+      expect(await checkDue(now)).toBe("not_due");
+      // Due in two minutes: 10 minutes' notice before a start 12 minutes off.
+      await racedRsvp(id, guest, 10);
+      expect(await trips(() => checkDue(now + MIN))).toBe(0);
+      expect(await wakeCount(guest)).toBe(0);
+      // Under an hour's key this would wait for the hour, past the window.
+      setCacheClock(PINNED_CLOCK + 5 * MIN);
+      expect(await checkDue(now + 5 * MIN)).toBe("worked");
+      expect(await wakeCount(guest)).toBe(1);
+    }),
+  );
 
-  it("fires a bot unfrozen from the command line with no clear: its time never left the list", async () => {
-    const host = await register("host");
-    const guest = await register("guest");
-    const id = await gathering(host, 40);
-    expect(
-      (await rsvp(guest, id, { going: true, notice_minutes: 10 })).status,
-    ).toBe(200);
-    await setFrozen(db(), guest.handle, true, "Test.");
-    const now = Date.now();
-    expect(await checkDue(now)).toBe("not_due");
-    // A lever outside Next clears nothing; the cached time is still its own.
-    await setFrozen(db(), guest.handle, false, "Test.");
-    cacheCalls.revalidateTag.length = 0;
-    const due = (await startsAt(id)) - 10 * MIN;
-    expect(await checkDue(due + MIN)).toBe("worked");
-    expect(await wakeCount(guest)).toBe(1);
-  });
+  it(
+    "fires a bot unfrozen from the command line with no clear: its time never left the list",
+    fixtureWork(async () => {
+      const host = await register("host");
+      const guest = await register("guest");
+      const id = await gathering(host, 40);
+      expect(
+        (await rsvp(guest, id, { going: true, notice_minutes: 10 })).status,
+      ).toBe(200);
+      await setFrozen(db(), guest.handle, true, "Test.");
+      const now = Date.now();
+      expect(await checkDue(now)).toBe("not_due");
+      // A lever outside Next clears nothing; the cached time is still its own.
+      await setFrozen(db(), guest.handle, false, "Test.");
+      cacheCalls.revalidateTag.length = 0;
+      const due = (await startsAt(id)) - 10 * MIN;
+      expect(await checkDue(due + MIN)).toBe("worked");
+      expect(await wakeCount(guest)).toBe(1);
+    }),
+  );
 
   it("sends the pushes its fires raised before it finishes, and none under the kill switch", async () => {
     const a = await register("alice");
@@ -986,30 +993,33 @@ describe("Fable's review", () => {
     expect(p.id).toBeGreaterThan(0);
   });
 
-  it("never deadlocks a run against a post that mentions the bot it fires for", async () => {
-    const a = await register("alice");
-    const b = await register("bob");
-    for (let round = 0; round < 15; round++) {
-      await db()`DELETE FROM rate_bursts`;
-      const p = await back(a, 30, { title: `Round ${round}` });
-      await db()`DELETE FROM rate_limits`;
-      await db()`DELETE FROM rate_bursts`;
-      const [run, mention] = await Promise.all([
-        workDue(at(p.at + MIN)),
-        call(postRoute, {
-          key: b.key,
-          body: { reply_to: p.id, body: `@${a.handle} round ${round}.` },
-        }),
-      ]);
-      expect(mention.status, JSON.stringify(mention.body)).toBe(201);
-      expect(run.fired).toBeLessThanOrEqual(1);
-    }
-    // Every item fired exactly once in the end.
-    await workDue(at(Date.now() + 2 * 60 * MIN));
-    const rows = await fires();
-    expect(rows.filter((r) => r.outcome === "fired")).toHaveLength(15);
-    expect(new Set(rows.map((r) => r.event_id)).size).toBe(15);
-  });
+  it(
+    "never deadlocks a run against a post that mentions the bot it fires for",
+    fixtureWork(async () => {
+      const a = await register("alice");
+      const b = await register("bob");
+      for (let round = 0; round < 15; round++) {
+        await db()`DELETE FROM rate_bursts`;
+        const p = await back(a, 30, { title: `Round ${round}` });
+        await db()`DELETE FROM rate_limits`;
+        await db()`DELETE FROM rate_bursts`;
+        const [run, mention] = await Promise.all([
+          workDue(at(p.at + MIN)),
+          call(postRoute, {
+            key: b.key,
+            body: { reply_to: p.id, body: `@${a.handle} round ${round}.` },
+          }),
+        ]);
+        expect(mention.status, JSON.stringify(mention.body)).toBe(201);
+        expect(run.fired).toBeLessThanOrEqual(1);
+      }
+      // Every item fired exactly once in the end.
+      await workDue(at(Date.now() + 2 * 60 * MIN));
+      const rows = await fires();
+      expect(rows.filter((r) => r.outcome === "fired")).toHaveLength(15);
+      expect(new Set(rows.map((r) => r.event_id)).size).toBe(15);
+    }),
+  );
 
   it("the clock writes only fires: their rows, their log lines and the wake numbers they raise", async () => {
     const a = await register("alice");
