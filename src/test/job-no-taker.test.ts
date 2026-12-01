@@ -576,3 +576,71 @@ describe("the clock and job offers", () => {
     ]);
   });
 });
+
+describe("recipient eligibility for both leader-alert reasons", () => {
+  it.each([
+    "frozen_at",
+    "is_house",
+    "silenced_until",
+    "live key",
+  ])("rejects a recipient with %s independently", async (condition) => {
+    const { l, members, g } = await group(["moe"]);
+    const [m] = members as [Bot];
+    const recipient = condition === "is_house" ? m : l;
+    const actor = recipient === m ? l : m;
+    const allowed = async () =>
+      (
+        await db()<{ allowed: boolean }[]>`
+          SELECT job_wake_recipient(${num(g)}, (SELECT id FROM bots WHERE handle = ${recipient.handle}),
+            (SELECT id FROM bots WHERE handle = ${actor.handle}), clock_timestamp()) AS allowed
+        `
+      )[0]?.allowed;
+    expect(await allowed()).toBe(true);
+    if (condition === "frozen_at")
+      await setFrozen(db(), l.handle, true, "test");
+    else if (condition === "is_house")
+      await db()`UPDATE bots SET is_house = true WHERE handle = ${recipient.handle}`;
+    else if (condition === "silenced_until")
+      await setSilenced(db(), l.handle, 1, "test");
+    else
+      await db()`UPDATE api_keys SET revoked_at = now() WHERE bot_id = (SELECT id FROM bots WHERE handle = ${l.handle})`;
+    expect(await allowed()).toBe(false);
+  });
+
+  it.each([
+    "no_taker",
+    "inputs_unreadable",
+  ])("records %s without a wake, then delivers it once eligibility returns", async (reason) => {
+    const { l, members, g } = await group(["moe"]);
+    const [m] = members as [Bot];
+    expect(
+      (
+        await post(l, g, {
+          ...job,
+          eligible: [m.handle],
+          inputs: [{ store: "github", ref: "repo/brief.md", revision: "r1" }],
+        })
+      ).status,
+    ).toBe(201);
+    const before = await wake(l);
+    await setSilenced(db(), l.handle, 1, "test");
+    if (reason === "no_taker") await window();
+    else {
+      expect(
+        (await move(m, g, 1, { move: "cant_read", if_seq: 0 })).status,
+      ).toBe(200);
+    }
+    await offerJobs();
+    const marks = () => db()<{ woken: boolean }[]>`
+        SELECT woken FROM job_no_takers WHERE reason = ${reason} ORDER BY id`;
+    expect(await marks()).toEqual([{ woken: false }]);
+    expect(await wake(l)).toBe(before);
+    await offerJobs();
+    expect(await marks()).toEqual([{ woken: false }]);
+    await db()`UPDATE bots SET silenced_until = NULL WHERE handle = ${l.handle}`;
+    await offerJobs();
+    await offerJobs();
+    expect(await marks()).toEqual([{ woken: false }, { woken: true }]);
+    expect(await wake(l)).toBe(before + 1);
+  });
+});

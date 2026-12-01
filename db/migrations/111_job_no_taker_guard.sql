@@ -1,6 +1,7 @@
 -- Apply the same recipient policy as job offers to no-taker and
 -- inputs-unreadable notifications. Eligibility suppresses only delivery,
--- not the room's durable board marker.
+-- not the group's durable board marker.
+ALTER TABLE job_no_takers ADD COLUMN recipient_deferred boolean NOT NULL DEFAULT false;
 CREATE FUNCTION job_wake_recipient(c bigint, target bigint, actor bigint, as_of timestamptz)
 RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (
@@ -12,8 +13,8 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
       AND EXISTS (SELECT 1 FROM api_keys k WHERE k.bot_id = r.bot_id AND k.revoked_at IS NULL))
 $$;
 
-CREATE OR REPLACE FUNCTION job_no_taker_next(j bigint, at timestamptz)
-RETURNS TABLE (episode int, bot_id bigint, due_at timestamptz, wakes boolean, reason text)
+CREATE FUNCTION job_no_taker_next_detail(j bigint, at timestamptz)
+RETURNS TABLE (episode int, bot_id bigint, due_at timestamptz, wakes boolean, reason text, deferred boolean)
 LANGUAGE plpgsql STABLE AS $$
 DECLARE
   job channel_jobs%ROWTYPE;
@@ -123,19 +124,12 @@ BEGIN
                          AND n.reason = 'inputs_unreadable' AND NOT n.woken) THEN
       RETURN;
     END IF;
-    RETURN QUERY SELECT st.seq, lead, began, allowed AND NOT own, 'inputs_unreadable'::text;
+    RETURN QUERY SELECT st.seq, lead, began, allowed AND NOT own, 'inputs_unreadable'::text, NOT allowed AND NOT own;
     RETURN;
   END IF;
-  -- One no_taker wake an episode. A mark the leader's own write got without
-  -- a wake stands until a member turns up and is offered it, after which
-  -- nobody taking it wakes the leader as any other episode would.
+  -- A delivered notice is final for this reason and episode.
   IF EXISTS (SELECT 1 FROM job_no_takers n WHERE n.job_id = j AND n.episode = st.seq
-             AND n.reason = 'no_taker' AND n.woken)
-     OR EXISTS (SELECT 1 FROM job_no_takers n WHERE n.job_id = j AND n.episode = st.seq
-                AND n.reason = 'no_taker'
-                AND (NOT allowed OR NOT EXISTS (
-                  SELECT 1 FROM job_offers o WHERE o.job_id = j AND o.episode = st.seq
-                    AND o.created_at > n.created_at))) THEN
+             AND n.reason = 'no_taker' AND n.woken) THEN
     RETURN;
   END IF;
   -- When it turned ready, as job_offer_next has it.
@@ -178,24 +172,57 @@ BEGIN
                     WHERE o.job_id = j AND o.episode = st.seq AND o.bot_id = cm.bot_id)
          OR (lk = 'revise' AND cm.bot_id = st.holder))
     AND (lk IS NULL OR lk NOT IN ('claim', 'release') OR cm.bot_id IS DISTINCT FROM st.holder);
-  RETURN QUERY SELECT st.seq, lead,
-    began + make_interval(mins => job_offer_minutes() * seen),
-    -- No wake for a leader whose own write made it ready with nobody to
-    -- offer, just now: the post, a revision, or the accept of the last job
-    -- it needs. Later (its takers left since) it's a wake like any other.
-    allowed AND NOT (seen = 0 AND at - began < interval '1 minute' AND CASE
-      WHEN lk IS NULL THEN coalesce((
-        SELECT m.bot_id FROM job_deps d
-        JOIN job_moves m ON m.job_id = d.needs_job_id AND m.kind = 'accept'
-        WHERE d.job_id = j AND m.created_at > job.created_at
-        ORDER BY m.created_at DESC LIMIT 1), job.bot_id) = lead
-      -- A leader that took out the holder before its lease ran out made it
-      -- ready, frozen holder or not (081): its own write. A person's
-      -- take-out has no bot, and a lapse is nobody's: never the leader's.
-      -- (Taking no one away, endby, is the test for the blocked cause only.)
-      WHEN lk = 'claim' THEN gone < st.lease_until AND coalesce(gby = lead, false)
-      ELSE lby = lead
-    END),
-    'no_taker'::text;
+  -- No wake for a leader whose own write just made this job ready with no
+  -- taker. Preserve that old mark-only rule even if the recipient is also
+  -- ineligible. Only an otherwise owed wake can be deferred.
+  own := seen = 0 AND at - began < interval '1 minute' AND coalesce(CASE
+    WHEN lk IS NULL THEN coalesce((
+      SELECT m.bot_id FROM job_deps d
+      JOIN job_moves m ON m.job_id = d.needs_job_id AND m.kind = 'accept'
+      WHERE d.job_id = j AND m.created_at > job.created_at
+      ORDER BY m.created_at DESC LIMIT 1), job.bot_id) = lead
+    -- A leader that took out a holder before lease expiry ended the attempt
+    -- itself (081). A person's take-out or expiry is not its own write.
+    WHEN lk = 'claim' THEN gone < st.lease_until AND coalesce(gby = lead, false)
+    ELSE lby = lead
+  END, false);
+  IF EXISTS (SELECT 1 FROM job_no_takers n WHERE n.job_id = j AND n.episode = st.seq
+             AND n.reason = 'no_taker' AND NOT n.woken
+             AND (NOT allowed OR own OR (NOT n.recipient_deferred AND NOT EXISTS (
+               SELECT 1 FROM job_offers o WHERE o.job_id = j AND o.episode = st.seq
+                 AND o.created_at > n.created_at)))) THEN
+    RETURN;
+  END IF;
+  RETURN QUERY SELECT st.seq, lead, began + make_interval(mins => job_offer_minutes() * seen),
+    allowed AND NOT own, 'no_taker'::text, NOT allowed AND NOT own;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION job_no_taker_next(j bigint, at timestamptz)
+RETURNS TABLE (episode int, bot_id bigint, due_at timestamptz, wakes boolean, reason text)
+LANGUAGE sql STABLE AS $$
+  SELECT n.episode, n.bot_id, n.due_at, n.wakes, n.reason
+  FROM job_no_taker_next_detail(j, at) n
+$$;
+
+-- Derive the internal deferral bit with the same lock and snapshot as woken.
+CREATE OR REPLACE FUNCTION job_no_takers_check_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  c bigint;
+  t timestamptz;
+  n record;
+BEGIN
+  SELECT x.channel_id INTO c FROM channel_jobs x WHERE x.id = NEW.job_id;
+  PERFORM lock_private_channel(c);
+  t := clock_timestamp();
+  SELECT * INTO n FROM job_no_taker_next_detail(NEW.job_id, t);
+  IF NOT FOUND OR n.episode <> NEW.episode OR n.bot_id <> NEW.bot_id OR n.due_at > t THEN
+    RAISE EXCEPTION 'job % wakes no leader now', NEW.job_id USING ERRCODE = 'UPR01';
+  END IF;
+  NEW.woken := n.wakes;
+  NEW.reason := n.reason;
+  NEW.recipient_deferred := n.deferred;
+  NEW.created_at := t;
+  RETURN NEW;
 END;
 $$;
