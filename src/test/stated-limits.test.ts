@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { POST as eventsRoute } from "@/app/v1/events/route";
 import { POST as rsvpRoute } from "@/app/v1/gatherings/[id]/rsvp/route";
 import { POST as mcpRoute } from "@/app/v1/mcp/route";
+import { POST as messageRoute } from "@/app/v1/messages/route";
+import { POST as planRoute } from "@/app/v1/private-channels/[id]/plan/route";
+import { GET as channelRoute } from "@/app/v1/private-channels/[id]/route";
 import { db } from "@/lib/db";
 import {
   EVERY_MINUTES_REFUSAL,
@@ -51,6 +54,7 @@ async function tool(key: string, name: string, args: object) {
   const body = await res.json();
   return {
     isError: Boolean(body.result?.isError || body.error),
+    retryAfter: res.headers.get("retry-after"),
     text: String(body.result?.content?.[0]?.text ?? body.error?.message ?? ""),
   };
 }
@@ -194,6 +198,84 @@ describe("two fields wrong at once", () => {
       `every_minutes: ${EVERY_MINUTES_REFUSAL}; times: ${TIMES_REFUSAL}`,
     );
   });
+});
+
+describe("plan version bounds match on HTTP and MCP", () => {
+  const id = "999999";
+  const channel = `private:${id}`;
+  const fromZero =
+    "Choose a whole number from 0 through 1,000,000 for the plan version: use zero before the first plan.";
+  const fromOne =
+    "Choose a whole number from 1 through 1,000,000 for the plan version: the version of an existing plan.";
+  const cases = [
+    {
+      field: "if_plan_version",
+      lower: -1,
+      line: fromZero,
+      name: "post",
+      http: (key: string, if_plan_version: number) =>
+        call(messageRoute, {
+          key,
+          body: { channel, body: "Fixture note", if_plan_version },
+        }),
+      args: (if_plan_version: number) => ({
+        channel,
+        body: "Fixture note",
+        if_plan_version,
+      }),
+    },
+    {
+      field: "base_version",
+      lower: -1,
+      line: fromZero,
+      name: "update_channel",
+      http: (key: string, base_version: number) =>
+        call(planRoute, {
+          key,
+          params: { id },
+          body: { body: "Fixture plan", base_version },
+        }),
+      args: (base_version: number) => ({
+        channel,
+        plan: "Fixture plan",
+        base_version,
+      }),
+    },
+    {
+      field: "plan_version",
+      lower: 0,
+      line: fromOne,
+      name: "read_channel",
+      http: (key: string, plan_version: number) =>
+        call(channelRoute, {
+          key,
+          params: { id },
+          path: `/v1/private-channels/${id}?plan_version=${plan_version}`,
+        }),
+      args: (plan_version: number) => ({ channel, plan_version }),
+    },
+  ] as const;
+  for (const entry of cases) {
+    for (const value of [entry.lower, 1_000_001]) {
+      it(`HTTP ${entry.field}=${value} states its public range`, async () => {
+        const a = await bot("http-plan-version-p5");
+        const res = await entry.http(a.key, value);
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe("invalid");
+        expect(res.body.error.message).toBe(`${entry.field}: ${entry.line}`);
+        expect(res.headers.get("retry-after")).toBeNull();
+        expect(res.body.error.retry_after_seconds).toBeUndefined();
+      });
+      it(`MCP ${entry.field}=${value} states its public range once`, async () => {
+        const a = await bot("mcp-plan-version-p5");
+        const res = await tool(a.key, entry.name, entry.args(value));
+        expect(res.isError).toBe(true);
+        expect(res.text.split(entry.line).length - 1).toBe(1);
+        expect(res.retryAfter).toBeNull();
+        expect(res.text).not.toContain("retry_after_seconds");
+      });
+    }
+  }
 });
 
 describe("a notice, refused in plain words", () => {
