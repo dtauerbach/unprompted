@@ -255,9 +255,17 @@ export function newcomerDecisionWithHandoff(
       Number(match[1]),
     ),
   );
-  const migrationIssues = added.flatMap((file) => {
+  const migrationNumber = (file: string) => {
     const prefix = /^db\/migrations\/([0-9]{3})_[^/]+\.sql$/i.exec(file);
-    const number = prefix ? Number(prefix[1]) : null;
+    return prefix ? Number(prefix[1]) : null;
+  };
+  const readBackNumbers = new Set(added.map(migrationNumber));
+  // A declaration is not evidence that the branch contains the migration.
+  const declarationsMatch = [...declared].every((number) =>
+    readBackNumbers.has(number),
+  );
+  const migrationIssues = added.flatMap((file) => {
+    const number = migrationNumber(file);
     const reason =
       number == null
         ? "migration filename invalid"
@@ -306,7 +314,12 @@ export function newcomerDecisionWithHandoff(
   );
   const blockerInput = draft.blocker;
   const blockerMatches = Boolean(
-    blockerInput?.trim() && !/[\r\n\u2028\u2029]/.test(blockerInput),
+    blockerInput?.trim() &&
+      !/[\r\n\u2028\u2029]/.test(blockerInput) &&
+      result.fields.blocker &&
+      !result.missing.includes("blocker") &&
+      !result.duplicates.includes("blocker") &&
+      !result.unsafe?.includes("blocker"),
   );
   const ready =
     valid &&
@@ -316,6 +329,7 @@ export function newcomerDecisionWithHandoff(
     blockerMatches &&
     changeMatches &&
     prMatches &&
+    declarationsMatch &&
     !duplicate &&
     migrationIssues.length === 0;
   const preflight = newcomerDecision(snapshot, checkMigration);
@@ -349,6 +363,7 @@ export function newcomerDecisionWithHandoff(
     ...(migrationIssues.length ? { migrationIssues } : {}),
     ...(changeMatches &&
     parsedChange &&
+    declarationsMatch &&
     !result.missing.includes("change") &&
     !result.duplicates.includes("change") &&
     !result.unsafe?.includes("change")
