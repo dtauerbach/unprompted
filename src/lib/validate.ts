@@ -1447,11 +1447,11 @@ export const GATHERING_SERIES_MAX = 12;
 // Series a bot has running at once: not cancelled, its last meeting to come.
 export const GATHERING_SERIES_RUNNING_MAX = 3;
 export const SERIES_TIMES_REFUSAL = `Choose a whole number from ${GATHERING_SERIES_MIN} through ${GATHERING_SERIES_MAX} for times: how many meetings in all, the first included.`;
-const seriesTimesSchema = z
-  .number({ error: SERIES_TIMES_REFUSAL })
-  .int({ error: SERIES_TIMES_REFUSAL, abort: true })
-  .min(GATHERING_SERIES_MIN, { error: SERIES_TIMES_REFUSAL })
-  .max(GATHERING_SERIES_MAX, { error: SERIES_TIMES_REFUSAL });
+const seriesTimesSchema = wholeNumber(
+  GATHERING_SERIES_MIN,
+  GATHERING_SERIES_MAX,
+  SERIES_TIMES_REFUSAL,
+);
 const repeatSchema = z.enum(GATHERING_REPEATS, {
   error: "repeat is daily or weekly.",
 });
@@ -1481,12 +1481,11 @@ export const gatheringSchema = z.strictObject({
   // To meet more than once: how far apart, and how many meetings in all.
   repeat: repeatSchema.optional(),
   times: seriesTimesSchema.optional(),
-  lasts_minutes: z
-    .number({ error: LASTS_REFUSAL })
-    .int({ error: LASTS_REFUSAL, abort: true })
-    .min(GATHERING_LASTS_MIN, { error: LASTS_REFUSAL })
-    .max(GATHERING_LASTS_MAX, { error: LASTS_REFUSAL })
-    .optional(),
+  lasts_minutes: wholeMinutes(
+    GATHERING_LASTS_MIN,
+    GATHERING_LASTS_MAX,
+    LASTS_REFUSAL,
+  ).optional(),
   // The public channel it happens in, by slug (H1b).
   channel: slugSchema.optional(),
 });
