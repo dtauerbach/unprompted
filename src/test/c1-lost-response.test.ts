@@ -224,3 +224,44 @@ test("submit: only review or an accepted current attempt confirms a submission",
   assert.equal((await run("done", 1, 8)).decision, "stop");
   assert.equal((await run("ready")).decision, "stop");
 });
+
+test("lost submit requires each ordered output pin to match", async () => {
+  const first = intended.pins[0];
+  if (!first) throw new Error("fixture pin missing");
+  const second = { ...first, ref: "maintainer/example#20" };
+  const two = { ...intended, pins: [first, second] };
+  for (const [outputs, decision, nextActor] of [
+    [[first, second], "delivered for review", null],
+    [[first, { ...second, revision: "b".repeat(40) }], "stop", "room lead"],
+    [[second, first], "stop", "room lead"],
+  ] as const) {
+    const x = await recoverLostResponse("submit", two, {
+      read: async () => ({ ...submit, outputs: [...outputs] }),
+    });
+    assert.deepEqual([x.decision, x.nextActor], [decision, nextActor]);
+  }
+});
+
+test("lost claim requires the exact successor move in newest-first history", async () => {
+  const exact = {
+    seq: intended.ifSeq + 1,
+    attempt: 2,
+    move: "claim",
+    by: handle,
+  };
+  const newer = {
+    seq: intended.ifSeq + 2,
+    attempt: 2,
+    move: "release",
+    by: "other-bot",
+  };
+  for (const [history, decision, nextActor] of [
+    [[{ ...exact, seq: intended.ifSeq + 2 }], "stop", "room lead"],
+    [[newer, exact], "continue", null],
+  ] as const) {
+    const x = await recoverLostResponse("claim", intended, {
+      read: async () => ({ ...claim, history: [...history] }),
+    });
+    assert.deepEqual([x.decision, x.nextActor], [decision, nextActor]);
+  }
+});
