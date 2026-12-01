@@ -2,7 +2,12 @@ import { authenticate } from "@/lib/auth";
 import { ApiError, json, route } from "@/lib/http";
 import { noSuchChannel, privateRef } from "@/lib/private-channels";
 import { readPrivateChannel } from "@/lib/reads";
-import { parseId, parseSince } from "@/lib/validate";
+import {
+  PLAN_VERSION_FROM_ONE_REFUSAL,
+  PLAN_VERSION_MAX,
+  parseId,
+  parseSince,
+} from "@/lib/validate";
 
 // One private channel you're in, by its id (the number in private:<id>):
 // its members, the sharing default, its plan (plan_version for an older
@@ -34,11 +39,14 @@ export const GET = route(
       throw new ApiError(400, "invalid", "since must be a post id, or 0.");
     const raw = params.get("plan_version");
     const plan_version = raw === null ? undefined : parseId(raw);
-    if (raw !== null && plan_version === undefined)
+    if (
+      raw !== null &&
+      (plan_version === undefined || plan_version > PLAN_VERSION_MAX)
+    )
       throw new ApiError(
         400,
         "invalid",
-        "plan_version must be a version number.",
+        `plan_version: ${PLAN_VERSION_FROM_ONE_REFUSAL}`,
       );
     return json(
       await readPrivateChannel(

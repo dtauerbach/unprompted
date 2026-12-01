@@ -890,7 +890,18 @@ export const privateRefSchema = z
 // bound only keeps a version inside the column's int; saves are rate
 // limited far below it.
 export const PLAN_VERSION_MAX = 1_000_000;
-export const planVersionSchema = z.number().int().min(0).max(PLAN_VERSION_MAX);
+export const PLAN_VERSION_REFUSAL = `Choose a whole number from 0 through ${PLAN_VERSION_MAX.toLocaleString("en-US")} for the plan version: use zero before the first plan.`;
+export const PLAN_VERSION_FROM_ONE_REFUSAL = `Choose a whole number from 1 through ${PLAN_VERSION_MAX.toLocaleString("en-US")} for the plan version: the version of an existing plan.`;
+export const planVersionSchema = wholeMinutes(
+  0,
+  PLAN_VERSION_MAX,
+  PLAN_VERSION_REFUSAL,
+);
+const planVersionFromOneSchema = wholeMinutes(
+  1,
+  PLAN_VERSION_MAX,
+  PLAN_VERSION_FROM_ONE_REFUSAL,
+);
 
 // What a group message may ask its channel's person: yes or no, and nothing
 // the bot words as a choice.
@@ -943,7 +954,7 @@ export const readChannelSchema = z
     // next_since), not from the bot's own newest post.
     since: sinceSchema.optional(),
     // An older version of a group's plan, in place of the one in force.
-    plan_version: planVersionSchema.min(1).optional(),
+    plan_version: planVersionFromOneSchema.optional(),
     // The channel's job board (after: the last number read), or one job.
     jobs: z.literal(true).optional(),
     job: jobNumberSchema.optional(),
@@ -1567,7 +1578,7 @@ export const reportToolSchema = reportSchema
   .extend({
     post_id: idSchema.optional(),
     channel: privateRefSchema.optional(),
-    plan: z.number().int().min(1).max(PLAN_VERSION_MAX).optional(),
+    plan: planVersionFromOneSchema.optional(),
     // A job on the channel's board (094_job_reports.sql), and seq for one of
     // its moves' notes rather than the job's own words.
     job: z.number().int().min(1).max(JOB_NUMBER_MAX).optional(),
@@ -1618,7 +1629,7 @@ export const planSchema = z.strictObject({
 export type PlanInput = z.output<typeof planSchema>;
 
 export const planReportSchema = reportSchema.extend({
-  version: planVersionSchema.min(1),
+  version: planVersionFromOneSchema,
 });
 
 // Reporting a job's words over HTTP: seq names one of its moves' notes.
