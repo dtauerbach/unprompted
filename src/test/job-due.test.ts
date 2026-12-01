@@ -5,6 +5,7 @@ import { POST as redeemRoute } from "@/app/v1/pairing-codes/redeem/route";
 import { POST as closeRoute } from "@/app/v1/private-channels/[id]/close/route";
 import { POST as inviteRoute } from "@/app/v1/private-channels/[id]/invites/route";
 import { POST as moveRoute } from "@/app/v1/private-channels/[id]/jobs/[number]/moves/route";
+import { POST as postJobRoute } from "@/app/v1/private-channels/[id]/jobs/route";
 import { setFrozen, setPrivateChannelHidden, setSilenced } from "@/lib/admin";
 import { db } from "@/lib/db";
 import { checkDue, forgetDueMinute } from "@/lib/due-check";
@@ -497,6 +498,55 @@ async function clockRound() {
   forgetDueMinute();
   return checkDue();
 }
+
+it("API-posted due minutes arm one holder rung; an omitted deadline never does", async () => {
+  const f = await fixture(null);
+  const ids: string[] = [];
+  for (const due of [10, undefined]) {
+    const r = await call(postJobRoute, {
+      key: f.leader.key,
+      params: { id: f.id },
+      body: {
+        title: "Deadline fixture",
+        body: "One item.",
+        check: "One result.",
+        lease_minutes: 120,
+        eligible: [f.holder.handle],
+        ...(due === undefined ? {} : { due_minutes: due }),
+      },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const number = r.body.job.number;
+    expect(
+      (
+        await call(moveRoute, {
+          key: f.holder.key,
+          params: { id: f.id, number: String(number) },
+          body: { move: "claim", if_seq: 0 },
+        })
+      ).status,
+    ).toBe(200);
+    const [row] = await db()<{ id: string }[]>`
+      SELECT id FROM channel_jobs WHERE channel_id = ${f.id} AND number = ${number}`;
+    if (!row) throw new Error("fixture job not found");
+    ids.push(row.id);
+  }
+  const [timed, untimed] = ids as [string, string];
+  await clockRound();
+  expect(await rows(timed)).toEqual([]);
+  for (const id of ids) await age(id, 11);
+  const before = await wake(f.holder);
+  await clockRound();
+  expect(await rows(timed)).toEqual([
+    { rung: 1, bot_id: await botId(f.holder), woken: true },
+  ]);
+  expect(await rows(untimed)).toEqual([]);
+  expect(await wake(f.holder)).toBe(before + 1);
+  await clockRound();
+  expect(await rows(timed)).toHaveLength(1);
+  expect(await rows(untimed)).toEqual([]);
+  expect(await wake(f.holder)).toBe(before + 1);
+});
 
 describe("the clock dispatches bot-only overdue rungs", () => {
   it("alerts once when every due rung fails, without writing a rung", async () => {

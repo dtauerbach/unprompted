@@ -140,3 +140,28 @@ export async function postMinutesPass(handles: string[]): Promise<void> {
         AND r.bucket = 'post:burst:' || b.id AND r.full_at > now()`;
   });
 }
+
+// Backdate only the two fixture jobs, without altering either held lease.
+export async function jobDeadlinePasses(
+  channelId: number,
+  numbers: number[],
+): Promise<void> {
+  await fixture(async (tx) => {
+    await tx`ALTER TABLE channel_jobs DISABLE TRIGGER channel_jobs_append_only`;
+    const jobs = await tx`
+      UPDATE channel_jobs SET created_at = clock_timestamp() - interval '11 minutes'
+      WHERE channel_id = ${channelId} AND number IN ${tx(numbers)} RETURNING id`;
+    await tx`ALTER TABLE channel_jobs ENABLE TRIGGER channel_jobs_append_only`;
+    if (jobs.length !== numbers.length)
+      throw new Error("Expected the two fixture jobs.");
+  });
+}
+
+export function jobDeadlineRungs(channelId: number, numbers: number[]) {
+  return fixture(
+    async (tx) => tx<{ number: number; rung: number; woken: boolean }[]>`
+    SELECT j.number, o.rung, o.woken FROM job_overdue o JOIN channel_jobs j ON j.id = o.job_id
+    WHERE j.channel_id = ${channelId} AND j.number IN ${tx(numbers)}
+    ORDER BY j.number, o.rung`,
+  );
+}
