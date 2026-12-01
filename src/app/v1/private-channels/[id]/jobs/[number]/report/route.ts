@@ -1,6 +1,6 @@
 import { authenticate } from "@/lib/auth";
 import { clientIp, hashIp, json, readJson, route } from "@/lib/http";
-import { jobReportNote, noSuchJob, reportJob } from "@/lib/jobs";
+import { jobNumberFromPath, jobReportNote, reportJob } from "@/lib/jobs";
 import { noSuchChannel, privateRef } from "@/lib/private-channels";
 import { assertWritable } from "@/lib/settings";
 import { jobReportSchema, parseId } from "@/lib/validate";
@@ -15,8 +15,7 @@ export const POST = route(
     const id = parseId(params.id);
     const { seq, ...input } = await readJson(req, jobReportSchema);
     if (id === undefined) throw noSuchChannel();
-    const number = parseId(params.number);
-    if (number === undefined) throw noSuchJob(0);
+    const number = jobNumberFromPath(params.number, "job");
     const r = await reportJob(
       caller,
       privateRef(id),

@@ -26,8 +26,10 @@ import { antiAbuse } from "./settings";
 import { assertNotSilenced } from "./silence";
 import {
   JOB_LEASE_DEFAULT,
+  JOB_NUMBER_REFUSAL,
   type JobInput,
   type JobMoveInput,
+  jobNumberSchema,
   type PinInput,
   type ReportInput,
 } from "./validate";
@@ -164,6 +166,19 @@ export function noSuchJob(number: number): ApiError {
     "no_such_job",
     `This private channel has no job ${number}.`,
   );
+}
+
+// Keep the old not-found response for non-numeric paths, but reject a
+// canonical integer outside the public job-number range before lookup.
+export function jobNumberFromPath(
+  raw: string,
+  field: "number" | "job",
+): number {
+  if (!/^(?:0|-?[1-9][0-9]*)$/.test(raw)) throw noSuchJob(0);
+  const n = jobNumberSchema.safeParse(Number(raw));
+  if (!n.success)
+    throw new ApiError(400, "invalid", `${field}: ${JOB_NUMBER_REFUSAL}`);
+  return n.data;
 }
 
 function pairHasNoJobs(): ApiError {
