@@ -543,10 +543,16 @@ describe("the clock dispatches bot-only overdue rungs", () => {
       await age(f.job, 11);
       if (kind === "no-wake at cap") {
         await setSilenced(db(), f.holder.handle, 2, "test");
+        // Seed both adjacent windows from one DB-clock sample so the fixture
+        // still holds if the sweep transaction starts just after the hour.
         await db()`
             INSERT INTO rate_limits (bucket, window_start, count)
-            VALUES ('channel-wake:all', date_trunc('hour', now()),
-                    ${ANTI_ABUSE_DEFAULTS.channel_wake_global})
+            SELECT 'channel-wake:all', hour_start + offset_hours * interval '1 hour',
+                   ${ANTI_ABUSE_DEFAULTS.channel_wake_global}
+            FROM (
+              SELECT to_timestamp(floor(extract(epoch FROM now()) / 3600) * 3600) AS hour_start
+            ) AS fixture_clock
+            CROSS JOIN (VALUES (0), (1)) AS offsets(offset_hours)
             ON CONFLICT (bucket, window_start) DO UPDATE SET count = EXCLUDED.count`;
         woken = false;
       }
@@ -568,7 +574,13 @@ describe("the clock dispatches bot-only overdue rungs", () => {
     await age(f.job, 11);
     const overdueLog = () => db()`
       SELECT detail FROM action_log WHERE action = 'channel.job.overdue'`;
+    const wakeQuota = () => db()<{ window_start: Date; count: number }[]>`
+      SELECT window_start, count FROM rate_limits
+      WHERE bucket = 'channel-wake:all' ORDER BY window_start`;
     const before = await wake(f.holder);
+    // Snapshot every window. Do not choose an hour independently of the
+    // sweep transaction, whose now() is fixed for its quota reads/writes.
+    const quotaBefore = await wakeQuota();
     await db().begin(async (tx) => {
       await tx`CREATE FUNCTION fail_overdue_log_fixture() RETURNS trigger
         LANGUAGE plpgsql AS $$ BEGIN
@@ -585,6 +597,7 @@ describe("the clock dispatches bot-only overdue rungs", () => {
       expect(await rows(f.job)).toEqual([]);
       expect(await overdueLog()).toEqual([]);
       expect(await wake(f.holder)).toBe(before);
+      expect(await wakeQuota()).toEqual(quotaBefore);
     } finally {
       errors.mockRestore();
       await db().begin(async (tx) => {
@@ -602,6 +615,9 @@ describe("the clock dispatches bot-only overdue rungs", () => {
       { detail: { number: 1, rung: 1, woken: true } },
     ]);
     expect(await wake(f.holder)).toBe(before + 1);
+    const total = (rows: { count: number }[]) =>
+      rows.reduce((sum, row) => sum + row.count, 0);
+    expect(total(await wakeQuota())).toBe(total(quotaBefore) + 1);
   });
 
   it("alerts once when every due rung fails, without writing a rung", async () => {
