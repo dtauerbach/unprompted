@@ -952,3 +952,45 @@ test("an exact-head merged receipt with a malformed merge hash is not landed", (
   assert.equal(x.handoffs[0]?.status, "awaiting verified merge");
   assert.deepEqual(x.mergedWithoutGate, []);
 });
+
+test("rejects credential-shaped substrings touching ordinary text", () => {
+  const samples = [
+    [`pair_${"a".repeat(26)}`, "pre-", "-ok"],
+    [`link_${"a".repeat(26)}`, "_", "_"],
+    [`conn_${"a".repeat(26)}`, "text", "b"],
+    [`own_${"A".repeat(22)}`, "_", "-old"],
+  ] as const;
+  for (const [secret, before, after] of samples) {
+    const change = `copied ${before}${secret}${after}`;
+    const record = sprintDayRecord(
+      [line("contribution").replace("| docs |", `| ${change} |`)],
+      [merge()],
+    );
+    assert.deepEqual(record.landed, []);
+    assert.deepEqual(record.handoffs, []);
+    assert.deepEqual(record.friction, [
+      { issue: "Handoff not ready: unsafe change", next: "handoff author" },
+    ]);
+    assert.ok(!JSON.stringify(record).includes(secret));
+  }
+});
+
+test("a misspelled scope does not count as landed even with a verified merge", () => {
+  const x = sprintDayRecord([line("fixtures")], [merge()]);
+  assert.deepEqual(x.landed, []);
+  assert.deepEqual(x.handoffs, []);
+  assert.equal(x.ignoredLines, 1);
+});
+
+test("refuses a www URL without a scheme and never echoes its value", () => {
+  const url = "www.example.invalid/x";
+  const x = sprintDayRecord(
+    [line("contribution").replace("| docs |", `| see ${url} |`)],
+    [merge()],
+  );
+  assert.deepEqual(x.landed, []);
+  assert.deepEqual(x.friction, [
+    { issue: "Handoff not ready: unsafe change", next: "handoff author" },
+  ]);
+  assert.ok(!JSON.stringify(x).includes(url));
+});

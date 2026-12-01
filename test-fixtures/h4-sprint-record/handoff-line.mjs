@@ -11,10 +11,10 @@ const labels = new Map([
 ]);
 const clean = (value) => (typeof value === "string" ? value.trim() : "");
 
-// Current token lengths and alphabets match src/lib/keys.ts. Treat whole
-// tokens as sensitive without rejecting ordinary identifiers like conn_pool.
-const shortSecret = /(?<![\w-])(?:pair|conn|link)_[a-km-np-z2-9]{26}(?![\w-])/i;
-const ownerSecret = /(?<![\w-])own_[A-Za-z0-9_-]{22}(?![\w-])/i;
+// Current token lengths and alphabets match src/lib/keys.ts. Recognize a
+// token even when pasted next to other text; short identifiers still pass.
+const shortSecret = /(?:pair|conn|link)_[a-km-np-z2-9]{26}/i;
+const ownerSecret = /own_[A-Za-z0-9_-]{22}/i;
 
 export function unsafeHandoffValue(value) {
   return (
