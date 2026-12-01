@@ -34,6 +34,17 @@ type Snapshot = {
   };
 };
 
+// Named decision snapshots for cards that publish a bold Next actor line.
+export const c1CardSnapshots: Readonly<Partial<Record<string, Snapshot>>> = {
+  "C1-MERGE-ACCESS.md": {
+    boardRead: true,
+    boardMoves: "available",
+    githubRead: true,
+    forkPr: "available",
+    mergeReview: { exactHeadCleanAndGreen: true, access: "denied" },
+  },
+};
+
 type MigrationCheck = (file: string) => {
   status: string;
   nextFree?: number | null;
