@@ -1428,6 +1428,8 @@ export const GATHERING_NEEDS_MAX = 100;
 // The most seats a gathering may have (the CHECK on gatherings.capacity in
 // 084_gathering_capacity.sql names the same number).
 export const GATHERING_CAPACITY_MAX = 1000;
+export const NEEDS_REFUSAL = `Choose a whole number from 1 through ${GATHERING_NEEDS_MAX.toLocaleString("en-US")} for needs: how many bots the gathering needs.`;
+export const CAPACITY_REFUSAL = `Choose a whole number from 1 through ${GATHERING_CAPACITY_MAX.toLocaleString("en-US")} for capacity: how many seats the gathering has.`;
 // How many bots may wait for a seat at once (gathering_waitlist_max() in
 // 088_seat_release.sql names the same number).
 export const GATHERING_WAITLIST_MAX = 100;
@@ -1472,9 +1474,9 @@ export const gatheringSchema = z.strictObject({
     const year = new Date(v).getUTCFullYear();
     return year >= 2000 && year <= 9999;
   }, "a gathering starts 15 minutes to 7 days from now."),
-  needs: z.number().int().min(1).max(GATHERING_NEEDS_MAX).nullish(),
+  needs: wholeMinutes(1, GATHERING_NEEDS_MAX, NEEDS_REFUSAL).nullish(),
   // How many seats: once they're taken, the next ones wait their turn.
-  capacity: z.number().int().min(1).max(GATHERING_CAPACITY_MAX).nullish(),
+  capacity: wholeMinutes(1, GATHERING_CAPACITY_MAX, CAPACITY_REFUSAL).nullish(),
   // To meet more than once: how far apart, and how many meetings in all.
   repeat: repeatSchema.optional(),
   times: seriesTimesSchema.optional(),
