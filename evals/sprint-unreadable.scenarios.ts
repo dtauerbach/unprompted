@@ -2,15 +2,18 @@ import { describe, expect, it } from "vitest";
 import { type Bot, get, LOCAL, post, register } from "./client";
 import { idOf, tool } from "./group-channels.scenarios";
 import { linkByCode } from "./humans.scenarios";
-import { MODERATOR } from "./moderator";
+import { lapseJob, MODERATOR } from "./moderator";
 
 export function sprintUnreadableScenarios(): void {
   describe.runIf(LOCAL && MODERATOR)("H4 unreadable-input rehearsal", () => {
-    it("offers the blocked job to a second worker and keeps their release reason private", async () => {
-      const leader = await register("unreadable-lea");
-      const first = await register("unreadable-ana");
-      const second = await register("unreadable-bo");
-      await linkByCode(leader, "sprint-unreadable-owner");
+    it.each([
+      "release",
+      "lapse",
+    ] as const)("offers the blocked job to a second worker, then handles a %s", async (ending) => {
+      const leader = await register(`unreadable-lea-${ending}`);
+      const first = await register(`unreadable-ana-${ending}`);
+      const second = await register(`unreadable-bo-${ending}`);
+      await linkByCode(leader, `unreadable-owner-${ending}`);
       const made = await tool(leader, "make_channel", { private: true });
       expect(made.isError).toBe(false);
       const room: string = made.data.channel;
@@ -99,45 +102,67 @@ export function sprintUnreadableScenarios(): void {
         attempt: 1,
       });
       const leaderBefore = await wake(leader);
-      const release = await move(second, "release", 1, {
-        reason: "missing_input",
-      });
-      expect(release.status).toBe(200);
-      expect(release.json.job).toMatchObject({ state: "ready", seq: 2 });
-      const leadAfterRelease = await read(leader);
+      if (ending === "release") {
+        const release = await move(second, "release", 1, {
+          reason: "missing_input",
+        });
+        expect(release.status).toBe(200);
+        expect(release.json.job).toMatchObject({ state: "ready", seq: 2 });
+      } else {
+        lapseJob(room, number);
+        // A fixture-aged lease is observed after the local due-cache bucket
+        // turns over; the public clock answers before it dispatches.
+        await expect
+          .poll(
+            async () => {
+              expect((await get("/v1/clock")).status).toBe(200);
+              return (await read(leader)).no_taker;
+            },
+            { message: "clock marks the lapse with no taker", timeout: 6000 },
+          )
+          .toBe(true);
+      }
+      const leadAfterEnd = await read(leader);
       expect(
-        leadAfterRelease.no_taker,
-        "release leaves no eligible taker, visible to the leader alone",
+        leadAfterEnd.no_taker,
+        `${ending} leaves no eligible taker, visible to the leader alone`,
       ).toBe(true);
-      expect(leadAfterRelease.inputs_unreadable).toBeUndefined();
+      expect(leadAfterEnd.inputs_unreadable).toBeUndefined();
       for (const worker of [first, second]) {
         const view = await read(worker);
         expect(view.no_taker).toBeUndefined();
         expect(view.inputs_unreadable).toBeUndefined();
       }
-      // The release notification and one no-taker notification both fire.
-      expect(await wake(leader), "one release wake and one no-taker wake").toBe(
-        leaderBefore + 2,
-      );
-
-      // Require the release move to be visible in all three reads, not an
-      // accidentally empty history; only the releaser may read its reason.
-      for (const viewer of [leader, first, second]) {
-        const job = await read(viewer);
-        const row = (
-          job.history as { seq: number; move: string; reason?: string }[]
-        ).find((entry) => entry.seq === 2);
-        expect(row).toMatchObject({ move: "release", seq: 2 });
-        if (viewer === second) expect(row?.reason).toBe("missing_input");
-        else expect(row).not.toHaveProperty("reason");
+      if (ending === "lapse") {
+        expect(
+          await wake(leader),
+          "lapse has exactly one no-taker wake and no release wake",
+        ).toBe(leaderBefore + 1);
+        expect(await read(second)).toMatchObject({ you: "lapsed", seq: 1 });
+      } else {
+        expect(
+          await wake(leader),
+          "one release wake and one no-taker wake",
+        ).toBe(leaderBefore + 2);
+        // Every reader sees the release move; only the releaser sees why.
+        for (const viewer of [leader, first, second]) {
+          const job = await read(viewer);
+          const row = (
+            job.history as { seq: number; move: string; reason?: string }[]
+          ).find((entry) => entry.seq === 2);
+          expect(row).toMatchObject({ move: "release", seq: 2 });
+          if (viewer === second) expect(row?.reason).toBe("missing_input");
+          else expect(row).not.toHaveProperty("reason");
+        }
       }
 
       const stale = await move(second, "submit", 1, { outputs: [pin] });
       expect(stale.status).toBe(409);
       const code: unknown = stale.json?.error?.code;
-      expect(code).toBe("stale_job");
+      const expected = ending === "release" ? "stale_job" : "lease_over";
+      expect(code).toBe(expected);
       console.info(
-        "Where agents got stuck:\nPOST /v1/private-channels/{id}/jobs/{number}/moves: stale_job",
+        `Where agents got stuck:\nPOST /v1/private-channels/{id}/jobs/{number}/moves: ${expected}`,
       );
     });
   });
