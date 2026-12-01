@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import ts from "typescript";
 import { test } from "vitest";
 
@@ -7,13 +7,7 @@ function fieldName(name: ts.PropertyName): string {
   return ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : "";
 }
 
-function genericMinuteBounds(source: string): string[] {
-  const root = ts.createSourceFile(
-    "validate.ts",
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-  );
+function genericMinuteBounds(root: ts.SourceFile): string[] {
   const aliases = new Map<string, ts.Expression>();
   for (const line of root.statements) {
     if (!ts.isVariableStatement(line)) continue;
@@ -80,7 +74,10 @@ function genericMinuteBounds(source: string): string[] {
   const walk = (node: ts.Node) => {
     if (ts.isPropertyAssignment(node)) {
       const field = fieldName(node.name);
-      if (field.endsWith("_minutes") && genericNumberRange(node.initializer))
+      if (
+        (field === "minutes" || field.endsWith("_minutes")) &&
+        genericNumberRange(node.initializer)
+      )
         fields.add(field);
     }
     ts.forEachChild(node, walk);
@@ -89,18 +86,74 @@ function genericMinuteBounds(source: string): string[] {
   return [...fields].sort();
 }
 
+function analyze(sources: Readonly<Record<string, string>>): string[] {
+  const issues: string[] = [];
+  for (const [file, text] of Object.entries(sources).sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    const root = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+    const importsZod = root.statements.some(
+      (statement) =>
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        /^zod(?:\/|$)/.test(statement.moduleSpecifier.text),
+    );
+    if (importsZod) {
+      for (const field of genericMinuteBounds(root))
+        issues.push(`${file}: ${field}`);
+    }
+  }
+  return issues;
+}
+
 test("bounded numeric minute fields state their limit in plain words", () => {
-  const source = readFileSync(
-    new URL("../lib/validate.ts", import.meta.url),
-    "utf8",
+  const lib = new URL("../lib/", import.meta.url);
+  const sources = Object.fromEntries(
+    readdirSync(lib, { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".ts"))
+      .map((name) => [name, readFileSync(new URL(name, lib), "utf8")]),
   );
-  const fields = genericMinuteBounds(source);
-  assert.equal(fields.length, 0, fields.join("\n"));
+  const issues = analyze(sources);
+  assert.equal(issues.length, 0, issues.join("\n"));
+});
+
+const zod = 'import { z } from "zod";';
+test("a raw bare minutes field fails in the primary schema", () => {
+  assert.deepEqual(
+    analyze({
+      "validate.ts": `${zod} const s = z.object({ minutes: z.number().min(2).max(30) });`,
+    }),
+    ["validate.ts: minutes"],
+  );
+});
+
+test("a raw bounded minutes field in a second zod file also fails", () => {
+  assert.deepEqual(
+    analyze({
+      "validate.ts": zod,
+      "sub/second.ts": `${zod} const s = z.object({ hold_minutes: z.number().min(1).max(60) });`,
+      "non-schema.ts":
+        "const s = { unrelated_minutes: anything.number().min(1) };",
+    }),
+    ["sub/second.ts: hold_minutes"],
+  );
+});
+
+test("wholeMinutes in either schema file passes", () => {
+  assert.deepEqual(
+    analyze({
+      "validate.ts": `${zod} const s = z.object({ minutes: wholeMinutes(2, 30, TURN_REFUSAL) });`,
+      "sub/second.ts":
+        'import { z } from "zod/v4"; const s = z.object({ hold_minutes: wholeMinutes(1, 60, HOLD_REFUSAL) });',
+    }),
+    [],
+  );
 });
 
 test("the minute guard follows a validator alias, and reports field names only", () => {
   assert.deepEqual(
-    genericMinuteBounds(`
+    analyze({
+      "alias.ts": `${zod}
     const raw = z.number().min(3).max(6);
     const bound = z.number().min(1, { error: MIN_REFUSAL }).max(8, { error: MAX_REFUSAL });
     const partial = z.number().min(3, { error: MIN_REFUSAL }).max(6);
@@ -111,7 +164,8 @@ test("the minute guard follows a validator alias, and reports field names only",
       partial_minutes: partial,
       name_minutes: z.string().min(1),
     });
-  `),
-    ["partial_minutes", "raw_minutes"],
+  `,
+    }),
+    ["alias.ts: partial_minutes", "alias.ts: raw_minutes"],
   );
 });
