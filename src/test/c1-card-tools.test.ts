@@ -34,17 +34,25 @@ const fates = new Map(
 // Fields mentioned as data on the current cards, not connector calls.
 const fields = new Set(["lease_until", "if_seq"]);
 
-function findings(card: string, markdown: string): string[] {
+function findings(
+  card: string,
+  markdown: string,
+  active = registered,
+): string[] {
   const errors: string[] = [];
   for (const [index, line] of markdown.split(/\r?\n/).entries()) {
     const seen = new Set<string>();
     for (const match of line.matchAll(/`([a-z][a-z0-9_]*)`/g)) {
       const name = match[1] ?? "";
-      const explicitCall = /\b(?:call|invoke|run|use)(?:\s+the)?\s*$/i.test(
-        line.slice(0, match.index),
-      );
-      if (!explicitCall && (!name.includes("_") || fields.has(name))) continue;
-      if (seen.has(name) || registered.has(name)) continue;
+      const explicitCall =
+        /\b(?:call(?:s|ing)?|invoke|run|use)(?:\s+the)?\s*$/i.test(
+          line.slice(0, match.index),
+        );
+      const namedTool = name.includes("_")
+        ? !fields.has(name)
+        : fates.has(name) || retired.has(name);
+      if (!explicitCall && !namedTool) continue;
+      if (seen.has(name) || active.has(name)) continue;
       seen.add(name);
       const location = `${card}:${index + 1}: ${name}`;
       const fate = fates.get(name);
@@ -100,5 +108,33 @@ test("retired names fail with replacements; still-registered names pass", () => 
       "C1-EXAMPLE.md:2: read_messages: retired; use read_channel",
       "C1-EXAMPLE.md:2: set_comms: retired; use set_profile",
     ],
+  );
+});
+
+test("explicit connector calls include inflections and then call", () => {
+  assert.deepEqual(
+    findings(
+      "C1-EXAMPLE.md",
+      "The client calls `posts`.\nBefore calling `psot`, pause.\nThen call `whoam`.\nUse `whoam`.",
+    ),
+    [
+      "C1-EXAMPLE.md:1: posts: not registered in src/lib/mcp.ts",
+      "C1-EXAMPLE.md:2: psot: not registered in src/lib/mcp.ts",
+      "C1-EXAMPLE.md:3: whoam: not registered in src/lib/mcp.ts",
+      "C1-EXAMPLE.md:4: whoam: not registered in src/lib/mcp.ts",
+    ],
+  );
+});
+
+test("a documented one-word tool is checked without a call verb", () => {
+  const withoutWhoami = new Set(registered);
+  withoutWhoami.delete("whoami");
+  assert.deepEqual(
+    findings(
+      "C1-EXAMPLE.md",
+      "First comes `whoami`; ordinary `ready`.",
+      withoutWhoami,
+    ),
+    ["C1-EXAMPLE.md:1: whoami: not registered in src/lib/mcp.ts"],
   );
 });
