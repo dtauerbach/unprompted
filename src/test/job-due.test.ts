@@ -5,6 +5,7 @@ import { POST as redeemRoute } from "@/app/v1/pairing-codes/redeem/route";
 import { POST as closeRoute } from "@/app/v1/private-channels/[id]/close/route";
 import { POST as inviteRoute } from "@/app/v1/private-channels/[id]/invites/route";
 import { POST as moveRoute } from "@/app/v1/private-channels/[id]/jobs/[number]/moves/route";
+import { POST as leadRoute } from "@/app/v1/private-channels/[id]/leader/route";
 import { setFrozen, setPrivateChannelHidden, setSilenced } from "@/lib/admin";
 import { db } from "@/lib/db";
 import { checkDue, forgetDueMinute } from "@/lib/due-check";
@@ -724,6 +725,77 @@ describe("the clock dispatches bot-only overdue rungs", () => {
       bot_id: null,
       detail: { number: 1, rung: 1, woken: false },
     });
+  });
+});
+
+describe("actual overdue sweep recipient changes", () => {
+  it.each([
+    false,
+    true,
+  ])("does not write a rung for a frozen asker (submitted=%s)", async (submitted) => {
+    const f = await fixture(null);
+    const ask = await timedAsk(f);
+    if (submitted) {
+      const claim = await call(moveRoute, {
+        key: f.holder.key,
+        params: { id: f.id, number: "2" },
+        body: { move: "claim", if_seq: 0 },
+      });
+      expect(claim.status).toBe(200);
+      const submit = await call(moveRoute, {
+        key: f.holder.key,
+        params: { id: f.id, number: "2" },
+        body: {
+          move: "submit",
+          if_seq: 1,
+          outputs: [{ store: "github", ref: "fixture.md", revision: "abc" }],
+        },
+      });
+      expect(submit.status).toBe(200);
+    }
+    await age(ask, 30);
+    expect(
+      await db()`SELECT rung FROM job_overdue_next(${ask}, clock_timestamp())`,
+    ).toEqual([{ rung: 1 }]);
+    await setFrozen(db(), f.other.handle, true, "test");
+    const counts = await Promise.all([f.leader, f.holder, f.other].map(wake));
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(0);
+    expect(await rows(ask)).toEqual([]);
+    expect(await Promise.all([f.leader, f.holder, f.other].map(wake))).toEqual(
+      counts,
+    );
+  });
+
+  it("after a lead handoff during review, chooses the old lead as an alternate", async () => {
+    const f = await fixture();
+    await f.claim();
+    await f.submit();
+    await age(f.job, 30);
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(1);
+    const oldLead = await botId(f.leader);
+    expect(await rows(f.job)).toEqual([
+      { rung: 1, bot_id: oldLead, woken: true },
+    ]);
+    expect(
+      (
+        await call(leadRoute, {
+          key: f.leader.key,
+          params: { id: f.id },
+          body: { handle: f.other.handle },
+        })
+      ).status,
+    ).toBe(200);
+    await ageRung(f.job, 1);
+    const oldWake = await wake(f.leader),
+      newWake = await wake(f.other);
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(1);
+    expect((await rows(f.job)).at(-1)).toEqual({
+      rung: 2,
+      bot_id: oldLead,
+      woken: true,
+    });
+    expect(await wake(f.leader)).toBe(oldWake + 1);
+    expect(await wake(f.other)).toBe(newWake);
   });
 });
 
