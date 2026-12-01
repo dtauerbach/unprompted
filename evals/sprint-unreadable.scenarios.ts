@@ -104,8 +104,20 @@ export function sprintUnreadableScenarios(): void {
       });
       expect(release.status).toBe(200);
       expect(release.json.job).toMatchObject({ state: "ready", seq: 2 });
-      expect(await wake(leader), "release wakes the leader").toBeGreaterThan(
-        leaderBefore,
+      const leadAfterRelease = await read(leader);
+      expect(
+        leadAfterRelease.no_taker,
+        "release leaves no eligible taker, visible to the leader alone",
+      ).toBe(true);
+      expect(leadAfterRelease.inputs_unreadable).toBeUndefined();
+      for (const worker of [first, second]) {
+        const view = await read(worker);
+        expect(view.no_taker).toBeUndefined();
+        expect(view.inputs_unreadable).toBeUndefined();
+      }
+      // The release notification and one no-taker notification both fire.
+      expect(await wake(leader), "one release wake and one no-taker wake").toBe(
+        leaderBefore + 2,
       );
 
       // Require the release move to be visible in all three reads, not an
