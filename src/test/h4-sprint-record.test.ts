@@ -1193,3 +1193,91 @@ test.each([
   assert.deepEqual(x.landed, []);
   assert.ok(!JSON.stringify(x).includes(hiddenCode));
 });
+
+test("a complete handoff accepts only a 40-hex-character SHA", () => {
+  const prose = "ordinary release notes";
+  const x = sprintDayRecord(
+    [line("contribution").replace(sha, prose), line("contribution", 8, sha)],
+    [],
+  );
+  assert.equal(x.ignoredLines, 1);
+  assert.deepEqual(
+    x.handoffs.map(({ id }) => id),
+    ["upstream/project#8"],
+  );
+  assert.ok(!JSON.stringify(x).includes(prose));
+});
+
+test("an incomplete handoff must still carry a valid PR number", () => {
+  const invalid = line("contribution")
+    .replace("| 7 |", `| ${hiddenCode} |`)
+    .replace("| docs |", "| |");
+  const x = sprintDayRecord([invalid], []);
+  assert.equal(x.ignoredLines, 1);
+  assert.deepEqual(x.friction, []);
+  assert.ok(!JSON.stringify(x).includes(hiddenCode));
+});
+
+test("unknown or unsafe supplied job tracks stay unclassified", () => {
+  const x = sprintDayRecord(
+    [
+      `${line("contribution", 7)} | job:41 | by:builder | via:room`,
+      `${line("contribution", 8)} | job:42 | by:builder | via:room`,
+      `${line("contribution", 9)} | job:43 | by:builder | via:room`,
+    ],
+    [],
+    {
+      jobTags: new Map([
+        ["41", "unknown"],
+        ["42", hiddenCode],
+        ["43", "C1"],
+      ]),
+    },
+  );
+  assert.deepEqual(
+    x.handoffs.map(({ track }) => track),
+    ["unclassified", "unclassified", "C1"],
+  );
+  assert.ok(!JSON.stringify(x).includes(hiddenCode));
+});
+
+test("a lapsed claim reports only a positive integer job number", () => {
+  const recordStart = "2026-01-01T14:00:00Z";
+  const recordEnd = "2026-01-01T15:00:00Z";
+  const episode = {
+    job: 7,
+    holder: "builder",
+    claimedAt: recordStart,
+    leaseUntil: "2026-01-01T14:30:00Z",
+    submittedAt: null,
+    releasedAt: null,
+  };
+  const x = sprintDayRecord([], [], {
+    recordStart,
+    recordEnd,
+    claimEpisodes: [
+      episode,
+      { ...episode, job: hiddenCode as unknown as number },
+      { ...episode, job: -2 },
+    ],
+  });
+  assert.deepEqual(
+    x.lapsedClaims.map(({ job }) => job),
+    [7],
+  );
+  assert.ok(!JSON.stringify(x).includes(hiddenCode));
+});
+
+test("recognizes all four credential shapes case-insensitively", () => {
+  const samples = [
+    `PAIR_${"A".repeat(26)}`,
+    `LiNk_${"Ab".repeat(13)}`,
+    `CONN_${"A".repeat(26)}`,
+    `OwN_${"Aa".repeat(11)}`,
+  ];
+  for (const sample of samples) {
+    const x = parseHandoffFields(`change: before ${sample} after`);
+    assert.deepEqual(x.unsafe, ["change"]);
+    assert.ok(!JSON.stringify(x).includes(sample));
+  }
+});
