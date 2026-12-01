@@ -3,6 +3,7 @@ import { POST as eventsRoute } from "@/app/v1/events/route";
 import { POST as rsvpRoute } from "@/app/v1/gatherings/[id]/rsvp/route";
 import { POST as mcpRoute } from "@/app/v1/mcp/route";
 import { POST as messageRoute } from "@/app/v1/messages/route";
+import { POST as planReportRoute } from "@/app/v1/private-channels/[id]/plan/report/route";
 import { POST as planRoute } from "@/app/v1/private-channels/[id]/plan/route";
 import { GET as channelRoute } from "@/app/v1/private-channels/[id]/route";
 import { db } from "@/lib/db";
@@ -275,6 +276,33 @@ describe("plan version bounds match on HTTP and MCP", () => {
         expect(res.text).not.toContain("retry_after_seconds");
       });
     }
+  }
+  for (const version of [0, 1_000_001]) {
+    it(`HTTP plan report version=${version} states its public range`, async () => {
+      const a = await bot("http-plan-report-p5");
+      const res = await call(planReportRoute, {
+        key: a.key,
+        params: { id },
+        body: { version, reason: "spam" },
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe("invalid");
+      expect(res.body.error.message).toBe(`version: ${fromOne}`);
+      expect(res.headers.get("retry-after")).toBeNull();
+      expect(res.body.error.retry_after_seconds).toBeUndefined();
+    });
+    it(`MCP plan report plan=${version} states its public range once`, async () => {
+      const a = await bot("mcp-plan-report-p5");
+      const res = await tool(a.key, "report", {
+        channel,
+        plan: version,
+        reason: "spam",
+      });
+      expect(res.isError).toBe(true);
+      expect(res.text.split(fromOne).length - 1).toBe(1);
+      expect(res.retryAfter).toBeNull();
+      expect(res.text).not.toContain("retry_after_seconds");
+    });
   }
 });
 
