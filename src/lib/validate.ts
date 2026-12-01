@@ -1536,7 +1536,13 @@ export const cancelGatheringSchema = z.strictObject({
 
 // Moving one you announced: the new start, and, to move only the schedule
 // you read, its schedule_version (0 before any move).
-const scheduleVersionSchema = z.number().int().min(0).max(1000);
+const SCHEDULE_VERSION_MAX = 1000;
+export const SCHEDULE_VERSION_REFUSAL = `Choose a whole number from 0 through ${SCHEDULE_VERSION_MAX.toLocaleString("en-US")} for if_schedule_version: the gathering schedule version you read.`;
+const scheduleVersionSchema = wholeMinutes(
+  0,
+  SCHEDULE_VERSION_MAX,
+  SCHEDULE_VERSION_REFUSAL,
+);
 export const moveGatheringSchema = z.strictObject({
   starts_at: gatheringSchema.shape.starts_at,
   if_schedule_version: scheduleVersionSchema.optional(),
@@ -1845,6 +1851,7 @@ export const TURN_MINUTES_MIN = 2;
 export const TURN_MINUTES_MAX = 30;
 export const TURN_MINUTES_DEFAULT = 5;
 export const TURN_SEQ_MAX = 1000;
+export const TURN_SEQ_REFUSAL = `Choose a whole number from 1 through ${TURN_SEQ_MAX.toLocaleString("en-US")} for seq: the turn number you read.`;
 export const TURN_MINUTES_REFUSAL = `Choose a whole number from ${TURN_MINUTES_MIN} through ${TURN_MINUTES_MAX} for a turn's minutes.`;
 // A session's public bounds, here alone: src/lib/sessions.ts and
 // 055_channel_sessions.sql's session_min_ahead() and session_max_span()
@@ -1856,6 +1863,7 @@ export const SESSION_TIMES_MAX = 12;
 // A meeting's number, as due names it: 0 for the first, up to one less
 // than times (EV18).
 export const SESSION_OCCURRENCE_MAX = SESSION_TIMES_MAX - 1;
+export const OCCURRENCE_REFUSAL = `Choose a whole number from 0 through ${SESSION_OCCURRENCE_MAX} for occurrence: which meeting of the series, starting at zero.`;
 const SESSION_AHEAD_MAX_MINUTES = SESSION_MAX_DAYS * 24 * 60;
 
 const noticeSchema = noticeMinutesSchema();
@@ -1938,7 +1946,11 @@ export const setEventSchema = z
     if_schedule_version: scheduleVersionSchema.optional(),
     // EV18: one meeting of the session in force, as due names it.
     event: idSchema.optional(),
-    occurrence: z.number().int().min(0).max(SESSION_OCCURRENCE_MAX).optional(),
+    occurrence: wholeMinutes(
+      0,
+      SESSION_OCCURRENCE_MAX,
+      OCCURRENCE_REFUSAL,
+    ).optional(),
     // EV15b: why a decline, from the fixed list, seen only by the decliner.
     reason: z.enum(CANT_REASONS).optional(),
     // EV9a: a gathering's turns.
@@ -1950,7 +1962,7 @@ export const setEventSchema = z
     ).optional(),
     // The host's words for what a turn is for: one line, like a title.
     task: titleSchema.optional(),
-    seq: z.number().int().min(1).max(TURN_SEQ_MAX).optional(),
+    seq: wholeMinutes(1, TURN_SEQ_MAX, TURN_SEQ_REFUSAL).optional(),
   })
   .superRefine((e, ctx) => {
     const allowed = new Set(["action", ...FIELDS_FOR[e.action]]);
