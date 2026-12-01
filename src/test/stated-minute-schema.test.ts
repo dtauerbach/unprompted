@@ -86,19 +86,31 @@ function genericMinuteBounds(root: ts.SourceFile): string[] {
   return [...fields].sort();
 }
 
+function importsSchemaBinding(statement: ts.Statement): boolean {
+  if (
+    !ts.isImportDeclaration(statement) ||
+    !ts.isStringLiteral(statement.moduleSpecifier)
+  )
+    return false;
+  if (/^zod(?:\/|$)/.test(statement.moduleSpecifier.text)) return true;
+  const clause = statement.importClause;
+  if (!clause || clause.isTypeOnly) return false;
+  if (clause.name?.text === "z") return true;
+  const bindings = clause.namedBindings;
+  if (!bindings) return false;
+  if (ts.isNamespaceImport(bindings)) return bindings.name.text === "z";
+  return bindings.elements.some(
+    (binding) => !binding.isTypeOnly && binding.name.text === "z",
+  );
+}
+
 function analyze(sources: Readonly<Record<string, string>>): string[] {
   const issues: string[] = [];
   for (const [file, text] of Object.entries(sources).sort(([a], [b]) =>
     a.localeCompare(b),
   )) {
     const root = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-    const importsZod = root.statements.some(
-      (statement) =>
-        ts.isImportDeclaration(statement) &&
-        ts.isStringLiteral(statement.moduleSpecifier) &&
-        /^zod(?:\/|$)/.test(statement.moduleSpecifier.text),
-    );
-    if (importsZod) {
+    if (root.statements.some(importsSchemaBinding)) {
       for (const field of genericMinuteBounds(root))
         issues.push(`${file}: ${field}`);
     }
@@ -168,4 +180,23 @@ test("the minute guard follows a validator alias, and reports field names only",
     }),
     ["alias.ts: partial_minutes", "alias.ts: raw_minutes"],
   );
+});
+
+test("a Zod binding imported through a local re-export is checked", () => {
+  for (const imported of [
+    'import { z } from "./validate";',
+    'import { validator as z } from "./validate";',
+    'import z from "./validate";',
+    'import * as z from "./validate";',
+  ]) {
+    const sources = {
+      "sub/raw.ts": `${imported} const s = z.object({ minutes: z.number().min(2).max(30) });`,
+      "sub/good.ts": `${imported} const s = z.object({ minutes: wholeMinutes(2, 30, TURN_REFUSAL) });`,
+      "sub/other.ts":
+        'import { other } from "./validate"; const s = { minutes: other.number().min(2) };',
+      "sub/type.ts":
+        'import { type z } from "./validate"; const s = { minutes: other.number().min(2) };',
+    };
+    assert.deepEqual(analyze(sources), ["sub/raw.ts: minutes"]);
+  }
 });
