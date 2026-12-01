@@ -306,3 +306,64 @@ test("a one-number reserved range parses and a claim-label prefix is not an exac
     "clash",
   );
 });
+
+test("an exact claim in a draft has no replacement suggestion", () => {
+  const file = "db/migrations/119_a.sql";
+  assert.deepEqual(
+    checkMigrationBranch({
+      ...fixture,
+      files: [file],
+      claims: [branchClaim(119, file)],
+      openDrafts: [],
+    }),
+    [{ file, number: 119, status: "claimed", nextFree: null }],
+  );
+});
+
+test("a pasted plan reserves both endpoints beyond the built-in range", () => {
+  const plan =
+    "Migrations: claim the number first (next free 117; 105-106 reserved; 107 #14)";
+  for (const number of [105, 106]) {
+    const file = `db/migrations/${number}_x.sql`;
+    assert.ok(parseMigrationPlan(plan).reserved?.includes(number));
+    assert.deepEqual(
+      checkMigrationPlanClaim({ file, line: plan, claimLabel: "#14" }),
+      {
+        file,
+        number,
+        status: "reserved",
+        nextFree: 117,
+      },
+    );
+  }
+});
+
+test("a malformed next-free token is preserved in invalid-plan evidence", () => {
+  const line = migrationLine.replace("next free 117", "next free 1x");
+  const file = "db/migrations/107_x.sql";
+  assert.deepEqual(parseMigrationPlan(line).errors, ["next free 1x"]);
+  assert.deepEqual(checkMigrationPlanClaim({ file, line, claimLabel: "#14" }), {
+    file,
+    status: "invalid plan",
+    entries: ["next free 1x"],
+  });
+});
+
+test("suggests 999 when it is the final available three-digit number", () => {
+  const file = "db/migrations/120_x.sql";
+  assert.deepEqual(
+    checkMigrationClaim({
+      file,
+      claimant: "contributor",
+      floor: 999,
+      existing: [],
+      claims: [],
+    }),
+    {
+      file,
+      number: 120,
+      status: "unclaimed",
+      nextFree: 999,
+    },
+  );
+});
