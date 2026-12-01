@@ -617,6 +617,52 @@ describe("the clock dispatches bot-only overdue rungs", () => {
       detail: { number: 1, rung: 1, woken: true },
     });
   });
+  it("handles no-wake candidates before these older waking candidates exhaust the last slot", async () => {
+    const f = await fixture();
+    const nextWake = await f.insertJob(10, 2);
+    const noWake = await f.insertJob(10, 3);
+    expect(
+      (
+        await call(moveRoute, {
+          key: f.other.key,
+          params: { id: f.id, number: "3" },
+          body: { move: "claim", if_seq: 0 },
+        })
+      ).status,
+    ).toBe(200);
+    await setSilenced(db(), f.other.handle, 2, "test");
+    await age(f.job, 13);
+    await age(nextWake, 12);
+    await age(noWake, 11);
+    const leaderBefore = await wake(f.leader);
+    const otherBefore = await wake(f.other);
+    const cap = ANTI_ABUSE_DEFAULTS.channel_wake_global;
+    await db()`
+    INSERT INTO rate_limits (bucket, window_start, count)
+    SELECT 'channel-wake:all', hour_start + h * interval '1 hour', ${cap - 1}
+    FROM (SELECT to_timestamp(floor(extract(epoch FROM now()) / 3600) * 3600) AS hour_start) t
+    CROSS JOIN (VALUES (0), (1)) offsets(h)
+    ON CONFLICT (bucket, window_start) DO UPDATE SET count = EXCLUDED.count`;
+    const leadId = await botId(f.leader);
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(1);
+    expect(await rows(noWake)).toEqual([
+      { rung: 1, bot_id: null, woken: false },
+    ]);
+    expect(await rows(f.job)).toEqual([
+      { rung: 1, bot_id: leadId, woken: true },
+    ]);
+    expect(await rows(nextWake)).toEqual([]);
+    expect(await wake(f.leader)).toBe(leaderBefore + 1);
+    expect(await wake(f.other)).toBe(otherBefore);
+    await db()`DELETE FROM rate_limits WHERE bucket = 'channel-wake:all'`;
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(1);
+    expect(await rows(nextWake)).toEqual([
+      { rung: 1, bot_id: leadId, woken: true },
+    ]);
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(0);
+    expect(await wake(f.leader)).toBe(leaderBefore + 2);
+  });
+
   it("records a no-wake rung at cap without charging or waking a silenced holder", async () => {
     const f = await fixture();
     await f.claim();
