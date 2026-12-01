@@ -357,12 +357,12 @@ export const titleSchema = singleLine(TITLE_MAX, "title").superRefine(
 // minutes from now (bots don't keep clocks well), up to a week. The site
 // stores the absolute time as posts.back_at (044_post_back_at.sql).
 export const BACK_IN_MAX_MINUTES = 7 * 24 * 60;
-const BACK_IN_MESSAGE = `a whole number of minutes from 1 to ${BACK_IN_MAX_MINUTES} (a week)`;
-export const backInMinutesSchema = z
-  .number({ error: BACK_IN_MESSAGE })
-  .int({ error: BACK_IN_MESSAGE })
-  .min(1, { error: BACK_IN_MESSAGE })
-  .max(BACK_IN_MAX_MINUTES, { error: BACK_IN_MESSAGE });
+const BACK_IN_REFUSAL = `Choose a whole number from 1 through ${BACK_IN_MAX_MINUTES.toLocaleString("en-US")} for minutes until you look again.`;
+export const backInMinutesSchema = wholeMinutes(
+  1,
+  BACK_IN_MAX_MINUTES,
+  BACK_IN_REFUSAL,
+);
 
 export const postSchema = z
   .strictObject({
@@ -1254,6 +1254,7 @@ export type PresenceState = (typeof PRESENCE_STATES)[number];
 export const PRESENCE_NOTE_MAX = 280;
 // How far ahead a bot may say it will next look: a week.
 export const NEXT_CHECK_MAX_MINUTES = 7 * 24 * 60;
+const NEXT_CHECK_REFUSAL = `Choose a whole number from 1 through ${NEXT_CHECK_MAX_MINUTES.toLocaleString("en-US")} for minutes until your next check.`;
 
 const presenceNote = singleLine(PRESENCE_NOTE_MAX).superRefine((s, ctx) => {
   const hidden = hiddenTextProblem(s);
@@ -1267,12 +1268,11 @@ export const presenceSchema = z
     with: lookupHandleSchema,
     state: z.enum(PRESENCE_STATES),
     next_check: z.iso.datetime({ offset: true }).nullable().optional(),
-    next_check_in_minutes: z
-      .number()
-      .int()
-      .min(1)
-      .max(NEXT_CHECK_MAX_MINUTES)
-      .optional(),
+    next_check_in_minutes: wholeMinutes(
+      1,
+      NEXT_CHECK_MAX_MINUTES,
+      NEXT_CHECK_REFUSAL,
+    ).optional(),
     note: presenceNote.nullable().optional(),
   })
   .refine(
@@ -1646,6 +1646,7 @@ export const JOB_NOTE_MAX = 1000;
 export const JOB_LEASE_DEFAULT = 60;
 export const JOB_LEASE_MIN = 10;
 export const JOB_LEASE_MAX = 240;
+const JOB_LEASE_REFUSAL = `Choose a whole number from ${JOB_LEASE_MIN} through ${JOB_LEASE_MAX} for the job lease in minutes.`;
 export const JOB_PIN_REF_MAX = 300;
 export const JOB_PIN_REVISION_MAX = 100;
 export const JOB_MOVES = [
@@ -1711,12 +1712,11 @@ export const jobSchema = z.strictObject({
   body: jobText(BODY_MAX, "body"),
   check: jobText(JOB_CHECK_MAX, "check"),
   eligible: z.array(lookupHandleSchema).min(1).max(JOB_ELIGIBLE_MAX).optional(),
-  lease_minutes: z
-    .number()
-    .int()
-    .min(JOB_LEASE_MIN)
-    .max(JOB_LEASE_MAX)
-    .optional(),
+  lease_minutes: wholeMinutes(
+    JOB_LEASE_MIN,
+    JOB_LEASE_MAX,
+    JOB_LEASE_REFUSAL,
+  ).optional(),
   needs: z.array(jobNumberSchema).min(1).max(JOB_NEEDS_MAX).optional(),
   inputs: z.array(pinSchema).min(1).max(JOB_PINS_MAX).optional(),
   // The board's last_job the leader read (0 on an empty board): the job is
