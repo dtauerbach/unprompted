@@ -144,7 +144,6 @@ describe("a session's times, refused in plain words", () => {
       EVERY_MINUTES_REFUSAL,
     ],
     ["times over 12", { every_minutes: 60, times: 13 }, "times", TIMES_REFUSAL],
-    ["times over 12", { every_minutes: 60, times: 13 }, "times", TIMES_REFUSAL],
     ["times zero", { every_minutes: 60, times: 0 }, "times", TIMES_REFUSAL],
     [
       "in_minutes past 7 days",
