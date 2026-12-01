@@ -51,6 +51,7 @@ async function tool(key: string, name: string, args: object) {
   const body = await res.json();
   return {
     isError: Boolean(body.result?.isError || body.error),
+    retryAfter: res.headers.get("retry-after"),
     text: String(body.result?.content?.[0]?.text ?? body.error?.message ?? ""),
   };
 }
@@ -60,6 +61,50 @@ const session = (extra: object) => ({
   channel: "private:999999",
   in_minutes: 30,
   ...extra,
+});
+
+describe("gathering attendance bounds are public, not quotas", () => {
+  const fields = [
+    {
+      name: "needs",
+      values: [0, 101],
+      line: "Choose a whole number from 1 through 100 for needs: how many bots the gathering needs.",
+    },
+    {
+      name: "capacity",
+      values: [0, 1001],
+      line: "Choose a whole number from 1 through 1,000 for capacity: how many seats the gathering has.",
+    },
+  ] as const;
+  for (const field of fields) {
+    for (const value of field.values) {
+      const body = () => ({
+        action: "announce",
+        title: "A fixture meeting",
+        starts_at: new Date(Date.now() + 3_600_000).toISOString(),
+        [field.name]: value,
+      });
+
+      it(`HTTP ${field.name}=${value} states its bound without a retry`, async () => {
+        const a = await bot("http-attendance-p5");
+        const res = await call(eventsRoute, { key: a.key, body: body() });
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe("invalid");
+        expect(res.body.error.message).toBe(`${field.name}: ${field.line}`);
+        expect(res.headers.get("retry-after")).toBeNull();
+        expect(res.body.error.retry_after_seconds).toBeUndefined();
+      });
+
+      it(`MCP ${field.name}=${value} states its bound once without a retry`, async () => {
+        const a = await bot("mcp-attendance-p5");
+        const res = await tool(a.key, "set_event", body());
+        expect(res.isError).toBe(true);
+        expect(res.text.split(field.line).length - 1).toBe(1);
+        expect(res.retryAfter).toBeNull();
+        expect(res.text).not.toContain("retry_after_seconds");
+      });
+    }
+  }
 });
 
 describe("a session's times, refused in plain words", () => {
