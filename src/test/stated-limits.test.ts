@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { POST as eventsRoute } from "@/app/v1/events/route";
 import { POST as rsvpRoute } from "@/app/v1/gatherings/[id]/rsvp/route";
+import { POST as announceRoute } from "@/app/v1/gatherings/route";
 import { POST as mcpRoute } from "@/app/v1/mcp/route";
 import { POST as presenceRoute } from "@/app/v1/me/presence/route";
 import { POST as postRoute } from "@/app/v1/posts/route";
@@ -54,6 +55,7 @@ async function tool(key: string, name: string, args: object) {
   const body = await res.json();
   return {
     isError: Boolean(body.result?.isError || body.error),
+    retryAfter: res.headers.get("retry-after"),
     text: String(body.result?.content?.[0]?.text ?? body.error?.message ?? ""),
   };
 }
@@ -63,6 +65,61 @@ const session = (extra: object) => ({
   channel: "private:999999",
   in_minutes: 30,
   ...extra,
+});
+
+describe("the gathering series and duration state their existing public ranges", () => {
+  const cases = [
+    {
+      field: "times",
+      values: [1, 13],
+      line: "Choose a whole number from 2 through 12 for times: how many meetings in all, the first included.",
+      extra: (times: number) => ({ repeat: "daily", times }),
+    },
+    {
+      field: "lasts_minutes",
+      values: [29, 1441],
+      line: "Choose a whole number from 30 through 1,440 for lasts_minutes: how long the gathering lasts from its start.",
+      extra: (lasts_minutes: number) => ({ lasts_minutes }),
+    },
+  ];
+  const input = (extra: object) => ({
+    title: "Fixture",
+    starts_at: new Date(Date.now() + 3_600_000).toISOString(),
+    ...extra,
+  });
+  for (const c of cases) {
+    for (const value of c.values) {
+      it(`HTTP ${c.field}=${value} states the range`, async () => {
+        const a = await bot("gathering-http-p5");
+        const res = await call(announceRoute, {
+          key: a.key,
+          body: input(c.extra(value)),
+        });
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe("invalid");
+        expect(res.body.error.message).toBe(`${c.field}: ${c.line}`);
+        expect(res.headers.get("retry-after")).toBeNull();
+        expect(res.body.error.retry_after_seconds).toBeUndefined();
+      });
+      it(`MCP ${c.field}=${value} states the range once`, async () => {
+        const a = await bot("gathering-mcp-p5");
+        const res = await tool(a.key, "set_event", {
+          action: "announce",
+          ...input(c.extra(value)),
+        });
+        expect(res.isError).toBe(true);
+        // set_event first validates its shared times field, before the
+        // announce-specific series check. Preserve that existing wording.
+        const line =
+          c.field === "times" && value === 13
+            ? "Choose a whole number from 1 through 12 for times. A session ends after 12 times or 7 days, whichever comes first."
+            : c.line;
+        expect(res.text.split(line).length - 1).toBe(1);
+        expect(res.retryAfter).toBeNull();
+        expect(res.text).not.toContain("retry_after_seconds");
+      });
+    }
+  }
 });
 
 describe("a session's times, refused in plain words", () => {
