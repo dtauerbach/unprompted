@@ -11,11 +11,60 @@ const parse = (file: string, source: string) =>
   ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
 const key = (file: string, name: string) => `evals/${file}: ${name}`;
 const scenarioName = (name: string) => name.endsWith("Scenarios");
-const exported = (node: ts.Node) =>
+const hasModifier = (node: ts.Node, kind: ts.SyntaxKind) =>
   ts.canHaveModifiers(node) &&
-  ts
-    .getModifiers(node)
-    ?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
+  ts.getModifiers(node)?.some((modifier) => modifier.kind === kind);
+
+function collectExports(entry: ts.SourceFile) {
+  const names = new Set<string>();
+  const addNamed = (name: string) => {
+    if (scenarioName(name) || name === "default") names.add(name);
+  };
+  const addBinding = (binding: ts.BindingName) => {
+    if (ts.isIdentifier(binding)) addNamed(binding.text);
+    else {
+      for (const element of binding.elements) {
+        if (ts.isBindingElement(element)) addBinding(element.name);
+      }
+    }
+  };
+
+  for (const declaration of entry.statements) {
+    if (ts.isExportAssignment(declaration)) {
+      if (!declaration.isExportEquals) names.add("default");
+    } else if (ts.isExportDeclaration(declaration) && !declaration.isTypeOnly) {
+      const clause = declaration.exportClause;
+      if (clause && ts.isNamedExports(clause)) {
+        for (const binding of clause.elements) {
+          if (!binding.isTypeOnly) addNamed(binding.name.text);
+        }
+      } else if (clause && ts.isNamespaceExport(clause)) {
+        addNamed(clause.name.text);
+      } else {
+        // A star re-export could hide new registrar names. Require explicit
+        // exports so the entry can be checked against the public names.
+        names.add("*");
+      }
+    } else if (hasModifier(declaration, ts.SyntaxKind.ExportKeyword)) {
+      if (hasModifier(declaration, ts.SyntaxKind.DefaultKeyword)) {
+        names.add("default");
+      } else if (ts.isVariableStatement(declaration)) {
+        for (const variable of declaration.declarationList.declarations) {
+          addBinding(variable.name);
+        }
+      } else if (
+        ts.isFunctionDeclaration(declaration) ||
+        ts.isClassDeclaration(declaration) ||
+        ts.isEnumDeclaration(declaration) ||
+        ts.isModuleDeclaration(declaration) ||
+        ts.isImportEqualsDeclaration(declaration)
+      ) {
+        if (declaration.name) addNamed(declaration.name.text);
+      }
+    }
+  }
+  return names;
+}
 
 function analyze(
   sources: Readonly<Record<string, string>>,
@@ -25,31 +74,8 @@ function analyze(
   const read = (file: string) => parse(file, sources[file] ?? "");
   const expected = new Set<string>();
   for (const file of files.filter((name) => name.endsWith(".scenarios.ts"))) {
-    for (const declaration of read(file).statements) {
-      if (
-        ts.isFunctionDeclaration(declaration) &&
-        declaration.name &&
-        exported(declaration) &&
-        scenarioName(declaration.name.text)
-      ) {
-        expected.add(key(file, declaration.name.text));
-      }
-      if (
-        ts.isVariableStatement(declaration) &&
-        exported(declaration) &&
-        (declaration.declarationList.flags & ts.NodeFlags.Const) !== 0
-      ) {
-        for (const variable of declaration.declarationList.declarations) {
-          const value = variable.initializer;
-          if (
-            ts.isIdentifier(variable.name) &&
-            scenarioName(variable.name.text) &&
-            value &&
-            (ts.isArrowFunction(value) || ts.isFunctionExpression(value))
-          )
-            expected.add(key(file, variable.name.text));
-        }
-      }
+    for (const name of collectExports(read(file))) {
+      expected.add(key(file, name));
     }
   }
 
@@ -70,6 +96,8 @@ function analyze(
       const imported = module.slice(2).replace(/(?:\.ts|\.js)?$/, "");
       const scenarioFile = `${imported}.ts`;
       if (!scenarioFile.endsWith(".scenarios.ts")) continue;
+      const defaultName = statement.importClause?.name?.text;
+      if (defaultName) imports.set(defaultName, key(scenarioFile, "default"));
       const bindings = statement.importClause?.namedBindings;
       if (bindings && ts.isNamedImports(bindings)) {
         for (const name of bindings.elements) {
@@ -165,5 +193,77 @@ test("an exported function expression is a scenario too", () => {
   assert.deepEqual(
     fixture("", "export const fooScenarios = function () {};").missing,
     ["evals/x.scenarios.ts: fooScenarios"],
+  );
+});
+
+for (const [label, source, binding] of [
+  [
+    "export list",
+    "const fooScenarios = () => {}; export { fooScenarios };",
+    "fooScenarios",
+  ],
+  [
+    "aliased export",
+    "const x = () => {}; export { x as fooScenarios };",
+    "fooScenarios",
+  ],
+  ["let export", "export let fooScenarios = () => {};", "fooScenarios"],
+  ["var export", "export var fooScenarios = () => {};", "fooScenarios"],
+  [
+    "wrapped as",
+    "export const fooScenarios = (() => {}) as () => void;",
+    "fooScenarios",
+  ],
+  [
+    "wrapped satisfies",
+    "export const fooScenarios = (() => {}) satisfies () => void;",
+    "fooScenarios",
+  ],
+  [
+    "wrapped parentheses",
+    "export const fooScenarios = (() => {});",
+    "fooScenarios",
+  ],
+  [
+    "call initializer",
+    "export const fooScenarios = makeScenario();",
+    "fooScenarios",
+  ],
+  [
+    "default declaration",
+    "export default function fooScenarios() {}",
+    "default",
+  ],
+  ["default expression", "export default () => {};", "default"],
+  [
+    "binding pattern",
+    "export const { x: fooScenarios } = factory();",
+    "fooScenarios",
+  ],
+] as const) {
+  test(`names an unregistered ${label}`, () => {
+    assert.deepEqual(fixture("", source).missing, [
+      `evals/x.scenarios.ts: ${binding}`,
+    ]);
+  });
+}
+
+test("a named export-list alias can be registered through its public name", () => {
+  assert.deepEqual(
+    fixture(
+      "import { fooScenarios as register } from './x.scenarios'; register();",
+      "const local = () => {}; export { local as fooScenarios };",
+    ),
+    { total: 1, missing: [] },
+  );
+});
+
+test("a default export counts only when its imported binding is called", () => {
+  assert.deepEqual(
+    fixture(
+      "import register from './x.scenarios'; register();",
+      "export default () => {};",
+    ),
+    { total: 1, missing: [] },
   );
 });
