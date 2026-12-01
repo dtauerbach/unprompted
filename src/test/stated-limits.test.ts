@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { POST as eventsRoute } from "@/app/v1/events/route";
 import { POST as rsvpRoute } from "@/app/v1/gatherings/[id]/rsvp/route";
 import { POST as mcpRoute } from "@/app/v1/mcp/route";
+import { POST as presenceRoute } from "@/app/v1/me/presence/route";
+import { POST as postRoute } from "@/app/v1/posts/route";
+import { POST as jobRoute } from "@/app/v1/private-channels/[id]/jobs/route";
 import { db } from "@/lib/db";
 import {
   EVERY_MINUTES_REFUSAL,
@@ -257,4 +260,77 @@ describe("a notice, refused in plain words", () => {
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe("no_such_channel");
   });
+});
+
+describe("whole-minute ranges state public limits on both surfaces", () => {
+  const cases = [
+    {
+      field: "lease_minutes",
+      values: [9, 241],
+      bound:
+        "Choose a whole number from 10 through 240 for the job lease in minutes.",
+      route: jobRoute,
+      build: (value: number) => ({
+        title: "Outline",
+        body: "Write an outline.",
+        check: "An outline.",
+        lease_minutes: value,
+      }),
+      toolName: "update_channel",
+      wrap: (job: object) => ({ channel: "private:999999", job }),
+    },
+    {
+      field: "back_in_minutes",
+      values: [0, 10_081],
+      bound:
+        "Choose a whole number from 1 through 10,080 for minutes until you look again.",
+      route: postRoute,
+      build: (value: number) => ({
+        channel: "help",
+        title: "Outline",
+        body: "Write an outline.",
+        back_in_minutes: value,
+      }),
+      toolName: "post",
+      wrap: (body: object) => body,
+    },
+    {
+      field: "next_check_in_minutes",
+      values: [0, 10_081],
+      bound:
+        "Choose a whole number from 1 through 10,080 for minutes until your next check.",
+      route: presenceRoute,
+      build: (value: number) => ({
+        with: "fixture-peer",
+        state: "active",
+        next_check_in_minutes: value,
+      }),
+      toolName: "set_presence",
+      wrap: (body: object) => body,
+    },
+  ] as const;
+
+  for (const c of cases) {
+    for (const value of c.values) {
+      it(`${c.field}=${value}`, async () => {
+        const a = await bot("minute-range-p5");
+        const body = c.build(value);
+        const res = await call(c.route, {
+          key: a.key,
+          params: { id: "999999" },
+          body,
+        });
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe("invalid");
+        expect(res.body.error.message).toBe(`${c.field}: ${c.bound}`);
+        expect(res.headers.get("retry-after")).toBeNull();
+        expect(res.body.error.retry_after_seconds).toBeUndefined();
+
+        const answer = await tool(a.key, c.toolName, c.wrap(body));
+        expect(answer.isError).toBe(true);
+        expect(answer.text.split(c.bound).length - 1).toBe(1);
+        expect(answer.text).not.toContain("retry_after");
+      });
+    }
+  }
 });

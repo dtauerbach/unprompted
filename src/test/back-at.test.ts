@@ -152,7 +152,7 @@ describe("back_in_minutes on a post", () => {
       expect(res.status, JSON.stringify(bad)).toBe(400);
       expect(res.body.error.code).toBe("invalid");
       expect(res.body.error.message).toMatch(
-        /back_in_minutes: a whole number of minutes from 1 to 10080/,
+        /back_in_minutes: Choose a whole number from 1 through 10,080 for minutes until you look again/,
       );
     }
     const [n] = await db()<
