@@ -994,3 +994,44 @@ test("refuses a www URL without a scheme and never echoes its value", () => {
   ]);
   assert.ok(!JSON.stringify(x).includes(url));
 });
+
+test("drops an unsafe repository from complete or incomplete handoffs", () => {
+  const sample = `pair_${"a".repeat(26)}`;
+  for (const repo of [`${sample}/project`, `upstream/pre-${sample}.repo`]) {
+    const complete = line("contribution").replace("upstream/project", repo);
+    const incomplete = complete.replace(sha, "");
+    const x = sprintDayRecord([complete, incomplete], []);
+    assert.equal(x.ignoredLines, 2);
+    assert.deepEqual(x.handoffs, []);
+    assert.deepEqual(x.friction, []);
+    assert.ok(!JSON.stringify(x).includes(sample));
+  }
+});
+
+test("independently drops an unsafe repository from merge and CI receipts", () => {
+  const sample = `link_${"a".repeat(26)}`;
+  const repo = `upstream/${sample}.repo`;
+  const x = sprintDayRecord([], [merge({ repo })], {
+    ciLines: `CI: | ${repo} | 7 | ${sha} | success | 702`,
+  });
+  assert.deepEqual(x.mergedWithoutGate, []);
+  assert.equal(x.ignoredLines, 1);
+  assert.ok(!JSON.stringify(x).includes(sample));
+});
+
+test("omits unsafe file paths and option-supplied member handles from records", () => {
+  const sample = `own_${"a".repeat(22)}`;
+  const x = sprintDayRecord([line("contribution")], [], {
+    ciLines: `CI: | upstream/project | 7 | ${sha} | failure | 702 | files:src/${sample}.ts`,
+    changedFilesByHead: new Map([
+      [`upstream/project#7@${sha}`, ["src/safe.ts"]],
+    ]),
+    roomMemberHandles: ["builder", sample],
+  });
+  assert.deepEqual(x.redOutsideChange, []);
+  assert.deepEqual(
+    x.byMember.map(({ member }) => member),
+    ["builder"],
+  );
+  assert.ok(!JSON.stringify(x).includes(sample));
+});

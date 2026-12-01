@@ -11,8 +11,9 @@ const labels = new Map([
 ]);
 const clean = (value) => (typeof value === "string" ? value.trim() : "");
 
-// Current token lengths and alphabets match src/lib/keys.ts. Recognize a
-// token even when pasted next to other text; short identifiers still pass.
+// Pair, link, connect and owner code shapes match src/lib/keys.ts. Match
+// them even when pasted next to other text; short identifiers still pass.
+// This is not a general-purpose scanner for API keys, passes or wake URLs.
 const shortSecret = /(?:pair|conn|link)_[a-km-np-z2-9]{26}/i;
 const ownerSecret = /own_[A-Za-z0-9_-]{22}/i;
 

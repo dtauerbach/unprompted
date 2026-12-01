@@ -4,7 +4,10 @@ import { parseHandoffFields, unsafeHandoffValue } from "./handoff-line.mjs";
 // separately verified merge receipts. No network or live sprint input.
 const positive = /^[1-9]\d*$/;
 const hash = /^[0-9a-f]{40}$/i;
-const repo = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i;
+const safeRepository = (value) =>
+  typeof value === "string" &&
+  /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(value) &&
+  !unsafeHandoffValue(value);
 const scopes = new Set(["contribution", "fixture"]);
 const field = (s) => s.trim();
 const sane = (s) =>
@@ -17,7 +20,9 @@ const idFor = (r, n) => `${r.toLowerCase()}#${n}`;
 const memberHandle = (s) => {
   if (typeof s !== "string") return null;
   const handle = s.trim().replace(/^@/, "");
-  return /^[a-z][a-z0-9_-]{2,29}$/.test(handle) ? handle : null;
+  return /^[a-z][a-z0-9_-]{2,29}$/.test(handle) && !unsafeHandoffValue(handle)
+    ? handle
+    : null;
 };
 
 // Claim: | room-or-board | job number | claimant
@@ -27,7 +32,8 @@ const knownTracks = new Set(["C1", "S1", "H2", "H4"]);
 const insideRepo = (file) =>
   typeof file === "string" &&
   /^[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*$/i.test(file) &&
-  !file.split("/").some((part) => part === "." || part === "..");
+  !file.split("/").some((part) => part === "." || part === "..") &&
+  !unsafeHandoffValue(file);
 function pastedChecks(pasted) {
   const byPr = new Map();
   let ignored = 0;
@@ -46,7 +52,7 @@ function pastedChecks(pasted) {
     if (
       label !== "CI:" ||
       extra.length ||
-      !repo.test(repository) ||
+      !safeRepository(repository) ||
       !positive.test(number) ||
       !hash.test(head) ||
       !["success", "failure", "pending"].includes(state) ||
@@ -88,8 +94,7 @@ export function sprintDayRecord(
   const validReceipts = mergeReceipts.filter(
     (r) =>
       r &&
-      typeof r.repo === "string" &&
-      repo.test(r.repo) &&
+      safeRepository(r.repo) &&
       positive.test(r.number) &&
       typeof r.head === "string" &&
       hash.test(r.head),
@@ -219,7 +224,7 @@ export function sprintDayRecord(
       );
       continue;
     }
-    if (missing.length && repo.test(repository) && positive.test(number)) {
+    if (missing.length && safeRepository(repository) && positive.test(number)) {
       const issue =
         "Incomplete handoff " +
         idFor(repository, number) +
@@ -230,7 +235,7 @@ export function sprintDayRecord(
       continue;
     }
     if (
-      !repo.test(repository) ||
+      !safeRepository(repository) ||
       !positive.test(number) ||
       !hash.test(sha) ||
       !scopes.has(scope) ||
@@ -488,7 +493,7 @@ export function sprintDayRecord(
   const exactReceipts = new Map();
   for (const receipt of validReceipts) {
     if (
-      !repo.test(receipt.repo) ||
+      !safeRepository(receipt.repo) ||
       !positive.test(receipt.number) ||
       !hash.test(receipt.head ?? "")
     )
