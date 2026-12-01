@@ -248,12 +248,12 @@ export function newcomerDecisionWithHandoff(
             snapshot.roomMemberHandles?.includes(handle))),
   );
   const added = snapshot.migrationFiles ?? [];
+  const parsedChange = result.fields.change ?? "";
+  const migrationDeclaration = /\bmig(?:ration)?\s+(?:#\s*)?([0-9]{3})\b/gi;
   const declared = new Set(
-    [
-      ...(result.fields.change ?? "").matchAll(
-        /\bmig(?:ration)?\s+(?:#\s*)?([0-9]{3})\b/gi,
-      ),
-    ].map((match) => Number(match[1])),
+    [...parsedChange.matchAll(migrationDeclaration)].map((match) =>
+      Number(match[1]),
+    ),
   );
   const migrationIssues = added.flatMap((file) => {
     const prefix = /^db\/migrations\/([0-9]{3})_[^/]+\.sql$/i.exec(file);
@@ -270,8 +270,11 @@ export function newcomerDecisionWithHandoff(
               : null;
     return reason ? [{ file, reason, nextActor: "contributor" }] : [];
   });
+  // A hash inside an explicit migration declaration is not a PR citation.
   const prNumbers = [
-    ...(result.fields.change ?? "").matchAll(/#([1-9]\d*)\b/g),
+    ...parsedChange
+      .replace(migrationDeclaration, " ")
+      .matchAll(/#([1-9]\d*)\b/g),
   ].map((match) => match[1]);
   const observedPr = snapshot.prReadback;
   const mustVerifyPr = Boolean(observedPr) || prNumbers.length > 0;
@@ -344,7 +347,11 @@ export function newcomerDecisionWithHandoff(
         }
       : {}),
     ...(migrationIssues.length ? { migrationIssues } : {}),
-    ...(changeMatches
+    ...(changeMatches &&
+    parsedChange &&
+    !result.missing.includes("change") &&
+    !result.duplicates.includes("change") &&
+    !result.unsafe?.includes("change")
       ? {}
       : { changeIssue: { field: "change", nextActor: "handoff author" } }),
     ...(blockerMatches
