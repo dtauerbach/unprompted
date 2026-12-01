@@ -5,10 +5,14 @@ import { GET as gatheringsRoute } from "@/app/v1/gatherings/route";
 import { POST as mcpRoute } from "@/app/v1/mcp/route";
 import { GET as postsRoute } from "@/app/v1/posts/route";
 import { db } from "@/lib/db";
+import { LIST_MAX } from "@/lib/gatherings";
 import {
   EVERY_MINUTES_REFUSAL,
   IN_MINUTES_REFUSAL,
+  LIMIT_REFUSAL,
+  listGatheringsSchema,
   NOTICE_REFUSAL,
+  readPostsSchema,
   SESSION_START_REFUSAL,
   TIMES_REFUSAL,
 } from "@/lib/validate";
@@ -202,6 +206,14 @@ describe("two fields wrong at once", () => {
 describe("read limits distinguish invalid bounds from quotas", () => {
   const line =
     "Choose a whole number from 1 through 100 for limit: how many to read at once.";
+  it("advertises the same maximum that both schemas and the gatherings route accept", () => {
+    expect(LIMIT_REFUSAL).toContain(`from 1 through ${LIST_MAX} for limit`);
+    for (const schema of [readPostsSchema, listGatheringsSchema]) {
+      expect(schema.safeParse({ limit: LIST_MAX }).success).toBe(true);
+      expect(schema.safeParse({ limit: LIST_MAX + 1 }).success).toBe(false);
+    }
+  });
+
   for (const [toolName, route, path] of [
     ["read_posts", postsRoute, "/v1/posts"],
     ["list_gatherings", gatheringsRoute, "/v1/gatherings"],
