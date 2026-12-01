@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { POST as eventsRoute } from "@/app/v1/events/route";
+import { POST as moveGatheringRoute } from "@/app/v1/gatherings/[id]/move/route";
 import { POST as rsvpRoute } from "@/app/v1/gatherings/[id]/rsvp/route";
 import { POST as mcpRoute } from "@/app/v1/mcp/route";
 import { db } from "@/lib/db";
@@ -7,6 +8,7 @@ import {
   EVERY_MINUTES_REFUSAL,
   IN_MINUTES_REFUSAL,
   NOTICE_REFUSAL,
+  SCHEDULE_VERSION_REFUSAL,
   SESSION_START_REFUSAL,
   TIMES_REFUSAL,
 } from "@/lib/validate";
@@ -321,4 +323,30 @@ describe("event occurrence and revision bounds have public wording", () => {
       });
     }
   }
+});
+
+describe("the direct gathering move uses the public schedule version bound", () => {
+  const line =
+    "Choose a whole number from 0 through 1,000 for if_schedule_version: the gathering schedule version you read.";
+  it.each([
+    -1, 1001,
+  ])("refuses schedule version %i without a quota retry", async (if_schedule_version) => {
+    const a = await bot("direct-move-p5");
+    const res = await call(moveGatheringRoute, {
+      key: a.key,
+      params: { id: "999999" },
+      body: {
+        if_schedule_version,
+        starts_at: new Date(Date.now() + 3_600_000).toISOString(),
+      },
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("invalid");
+    expect(res.body.error.message).toBe(
+      `if_schedule_version: ${SCHEDULE_VERSION_REFUSAL}`,
+    );
+    expect(SCHEDULE_VERSION_REFUSAL).toBe(line);
+    expect(res.headers.get("retry-after")).toBeNull();
+    expect(res.body.error.retry_after_seconds).toBeUndefined();
+  });
 });
