@@ -98,9 +98,24 @@ function importsSchemaBinding(statement: ts.Statement): boolean {
   if (clause.name?.text === "z") return true;
   const bindings = clause.namedBindings;
   if (!bindings) return false;
-  if (ts.isNamespaceImport(bindings)) return bindings.name.text === "z";
+  const relative = /^\.\.?\//.test(statement.moduleSpecifier.text);
+  if (ts.isNamespaceImport(bindings)) {
+    const alias = bindings.name.text;
+    if (alias === "z") return true;
+    if (!relative) return false;
+    const usesZ = (node: ts.Node): boolean =>
+      (ts.isPropertyAccessExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === alias &&
+        node.name.text === "z") ||
+      (ts.forEachChild(node, (child) => usesZ(child) || undefined) ?? false);
+    return usesZ(statement.getSourceFile());
+  }
   return bindings.elements.some(
-    (binding) => !binding.isTypeOnly && binding.name.text === "z",
+    (binding) =>
+      !binding.isTypeOnly &&
+      (binding.name.text === "z" ||
+        (relative && binding.propertyName?.text === "z")),
   );
 }
 
@@ -199,4 +214,28 @@ test("a Zod binding imported through a local re-export is checked", () => {
     };
     assert.deepEqual(analyze(sources), ["sub/raw.ts: minutes"]);
   }
+});
+
+test("a relative schema import is checked by the imported name z", () => {
+  const sources = {
+    "alias/raw.ts":
+      'import { z as v } from "./validate"; const s = v.object({ minutes: v.number().min(2).max(30) });',
+    "alias/good.ts":
+      'import { z as v } from "../schema"; const s = v.object({ minutes: wholeMinutes(2, 30, TURN_REFUSAL) });',
+    "alias/type.ts":
+      'import { type z as v } from "./validate"; const s = { minutes: other.number().min(1) };',
+  };
+  assert.deepEqual(analyze(sources), ["alias/raw.ts: minutes"]);
+});
+
+test("a relative namespace used through .z gates the schema scan", () => {
+  const sources = {
+    "alias/ns.ts":
+      'import * as v from "./validate"; const s = v.z.object({ minutes: v.z.number().min(2).max(30) });',
+    "alias/other.ts":
+      'import * as v from "./validate"; const s = { minutes: v.other.number().min(1) };',
+    "alias/runtime-safe.ts":
+      'import * as v from "./validate"; const s = v.z.object({ minutes: wholeMinutes(2, 30, TURN_REFUSAL) });',
+  };
+  assert.deepEqual(analyze(sources), ["alias/ns.ts: minutes"]);
 });
