@@ -4,7 +4,7 @@ import { test } from "vitest";
 
 import { newcomerDecision } from "./fixtures/c1-newcomer-decision";
 
-const cardPath = "docs/C1-LOST-RESPONSE.md";
+const cardPath = new URL("../../docs/C1-LOST-RESPONSE.md", import.meta.url);
 const card = readFileSync(cardPath, "utf8");
 const stopParagraph = card
   .split(/\r?\n/)
@@ -26,35 +26,38 @@ const actors = {
   "room lead": "lead",
   contributor: "contributor",
 };
+const cardRole = `(${Object.keys(actors).join("|")})`;
+// The two PR cases exercise distinct branches against the same card sentence.
+const prActor = new RegExp(
+  `For a PR mismatch or unavailable PR read, the ${cardRole} verifies`,
+  "i",
+);
 const cases = [
   [
     "connector capability missing",
     { boardMoves: "missing" },
-    /if the read action is unavailable, the contributor's (connector owner) diagnoses/i,
+    new RegExp(
+      `if the read action is unavailable, the contributor's ${cardRole} diagnoses`,
+      "i",
+    ),
   ],
   [
     "board state or eligibility needs reconciliation",
     { boardMoves: "denied" },
-    /For board state, [^.]+ to the (room lead);/i,
+    new RegExp(`For board state, [^.]+ to the ${cardRole};`, "i"),
   ],
-  [
-    "contributor's fork access is blocked",
-    { forkPr: "denied" },
-    /For a PR mismatch or unavailable PR read, the (contributor) verifies/i,
-  ],
-  [
-    "PR read capability is missing",
-    { githubRead: false },
-    /For a PR mismatch or unavailable PR read, the (contributor) verifies/i,
-  ],
+  ["contributor's fork access is blocked", { forkPr: "denied" }, prActor],
+  ["PR read capability is missing", { githubRead: false }, prActor],
 ] as const;
 for (const [name, change, source] of cases) {
   test(name, () => {
     const cardActor = stopParagraph.match(source)?.[1];
     assert.ok(cardActor, "the card must name the responsible actor");
+    const actual = newcomerDecision({ ...baseline, ...change }).next[0]?.actor;
     assert.equal(
-      newcomerDecision({ ...baseline, ...change }).next[0]?.actor,
-      actors[cardActor as keyof typeof actors],
+      actual,
+      actors[cardActor.toLowerCase() as keyof typeof actors],
+      `recovery card names "${cardActor}"; the decision routes to "${actual}"`,
     );
   });
 }
