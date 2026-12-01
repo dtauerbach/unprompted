@@ -1,13 +1,18 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as blockRoute } from "@/app/v1/bots/[handle]/block/route";
 import { POST as makeRoute } from "@/app/v1/channels/route";
 import { POST as redeemRoute } from "@/app/v1/pairing-codes/redeem/route";
 import { POST as closeRoute } from "@/app/v1/private-channels/[id]/close/route";
 import { POST as inviteRoute } from "@/app/v1/private-channels/[id]/invites/route";
 import { POST as moveRoute } from "@/app/v1/private-channels/[id]/jobs/[number]/moves/route";
+import { POST as leadRoute } from "@/app/v1/private-channels/[id]/leader/route";
 import { setFrozen, setPrivateChannelHidden, setSilenced } from "@/lib/admin";
 import { db } from "@/lib/db";
+import { checkDue, forgetDueMinute } from "@/lib/due-check";
+import { offerJobs, sweepJobOverdue } from "@/lib/job-offers";
+import { ANTI_ABUSE_DEFAULTS } from "@/lib/settings";
 import { call, register, resetDb } from "./helpers";
+import { resetNextCache } from "./next-cache";
 
 beforeEach(resetDb);
 
@@ -45,11 +50,24 @@ async function fixture(due: number | null = 10) {
     ).toBe(200);
   }
   // D1 adds the SQL field only. The posting interface is a separate job.
-  const insertJob = async (minutes: number | null, number = 1) => {
+  const insertJob = async (
+    minutes: number | null,
+    number = 1,
+    eligible?: Bot[],
+  ) => {
+    const list = eligible
+      ? await Promise.all(
+          eligible.map(async (who) => {
+            const member = await botId(who);
+            if (!member) throw new Error("missing eligible member");
+            return member;
+          }),
+        )
+      : null;
     const [job] = await db()<{ id: string }[]>`
     INSERT INTO channel_jobs
-      (channel_id, number, title, body, check_text, lease_minutes, bot_id, key_id, due_minutes)
-    SELECT ${id}, ${number}, 'Write a brief', 'One page', 'One page', 120, b.id, k.id, ${minutes}
+      (channel_id, number, title, body, check_text, lease_minutes, bot_id, key_id, due_minutes, eligible)
+    SELECT ${id}, ${number}, 'Write a brief', 'One page', 'One page', 120, b.id, k.id, ${minutes}, ${list}::bigint[]
     FROM bots b JOIN api_keys k ON k.bot_id = b.id AND k.revoked_at IS NULL
     WHERE b.handle = 'lea' RETURNING id`;
     if (!job) throw new Error("job not inserted");
@@ -401,7 +419,7 @@ describe("job overdue ladder", () => {
     expect(await wake(f.other)).toBe(before + 1);
   });
 
-  it("wakes the asker first and then the lead when an ask is awaiting review", async () => {
+  it("wakes the asker first, then the lead even when not a named taker", async () => {
     const f = await fixture(null);
     const ask = await timedAsk(f);
     const params = { id: f.id, number: "2" };
@@ -441,6 +459,50 @@ describe("job overdue ladder", () => {
     ]);
   });
 
+  it("excludes the newest offer but not an earlier offer in the episode", async () => {
+    const f = await fixture(null);
+    const named = await f.insertJob(10, 2, [f.holder, f.other]);
+    await age(named, 26);
+    await offerJobs({ channel: Number(f.id) });
+    await db().begin(async (tx) => {
+      await tx`ALTER TABLE job_offers DISABLE TRIGGER job_offers_append_only`;
+      await tx`UPDATE job_offers SET created_at = created_at - interval '16 minutes'
+               WHERE job_id = ${named}`;
+      await tx`ALTER TABLE job_offers ENABLE TRIGGER job_offers_append_only`;
+    });
+    await offerJobs({ channel: Number(f.id) });
+    const offered = await db()`
+      SELECT bot_id FROM job_offers WHERE job_id = ${named} ORDER BY id`;
+    expect(offered).toEqual([
+      { bot_id: await botId(f.holder) },
+      { bot_id: await botId(f.other) },
+    ]);
+    expect(await make(named, 1)).toHaveLength(1);
+    await ageRung(named, 1);
+    expect(await make(named, 2)).toEqual([
+      { rung: 2, bot_id: await botId(f.holder), woken: true },
+    ]);
+  });
+
+  it.each([
+    false,
+    true,
+  ])("uses the named fallback only without a standing offer (%s)", async (offered) => {
+    const f = await fixture(null);
+    const named = await f.insertJob(10, 2, [f.other]);
+    if (offered) await offerJobs({ channel: Number(f.id) });
+    await age(named, 26);
+    expect(await make(named, 1)).toHaveLength(1);
+    await ageRung(named, 1);
+    expect(await make(named, 2)).toEqual([
+      {
+        rung: 2,
+        bot_id: offered ? null : await botId(f.other),
+        woken: !offered,
+      },
+    ]);
+  });
+
   it("leaves an existing job with no due time out of the dispatch scan", async () => {
     const f = await fixture(null);
     await f.claim();
@@ -449,5 +511,336 @@ describe("job overdue ladder", () => {
       await db()`
       SELECT job_id FROM job_overdue_due(clock_timestamp(), ${f.id})`,
     ).toEqual([]);
+  });
+});
+
+// Keep the real clock path under test while simulating a new minute/cache
+// boundary between checks, without sleeping or invoking a real push.
+async function clockRound() {
+  resetNextCache();
+  forgetDueMinute();
+  return checkDue();
+}
+
+describe("the clock dispatches bot-only overdue rungs", () => {
+  it.each([
+    "woken",
+    "no-wake at cap",
+    "rung 2 alternative",
+  ])("records only the three approved overdue detail fields for %s", async (kind) => {
+    const f = await fixture();
+    await f.claim();
+    let rung = 1;
+    let woken = true;
+
+    if (kind === "rung 2 alternative") {
+      await f.submit();
+      await age(f.job, 26);
+      expect(await make(f.job, 1)).toHaveLength(1);
+      await ageRung(f.job, 1);
+      rung = 2;
+    } else {
+      await age(f.job, 11);
+      if (kind === "no-wake at cap") {
+        await setSilenced(db(), f.holder.handle, 2, "test");
+        await db()`
+            INSERT INTO rate_limits (bucket, window_start, count)
+            VALUES ('channel-wake:all', date_trunc('hour', now()),
+                    ${ANTI_ABUSE_DEFAULTS.channel_wake_global})
+            ON CONFLICT (bucket, window_start) DO UPDATE SET count = EXCLUDED.count`;
+        woken = false;
+      }
+    }
+
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(woken ? 1 : 0);
+    if (rung === 2)
+      expect((await rows(f.job)).at(-1)?.bot_id).toBe(await botId(f.other));
+    expect(
+      await db()`
+        SELECT detail FROM action_log WHERE action = 'channel.job.overdue'
+      `,
+    ).toEqual([{ detail: { number: 1, rung, woken } }]);
+  });
+
+  it("commits the overdue rung and action log together without replay duplicates", async () => {
+    const f = await fixture();
+    await f.claim();
+    await age(f.job, 11);
+    const overdueLog = () => db()`
+      SELECT detail FROM action_log WHERE action = 'channel.job.overdue'`;
+    const before = await wake(f.holder);
+    await db().begin(async (tx) => {
+      await tx`CREATE FUNCTION fail_overdue_log_fixture() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN
+          IF NEW.action = 'channel.job.overdue' THEN RAISE EXCEPTION 'fixture forced log failure';
+          END IF;
+          RETURN NEW;
+        END; $$`;
+      await tx`CREATE TRIGGER fail_overdue_log_fixture BEFORE INSERT ON action_log
+        FOR EACH ROW EXECUTE FUNCTION fail_overdue_log_fixture()`;
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(0);
+      expect(await rows(f.job)).toEqual([]);
+      expect(await overdueLog()).toEqual([]);
+      expect(await wake(f.holder)).toBe(before);
+    } finally {
+      errors.mockRestore();
+      await db().begin(async (tx) => {
+        await tx`DROP TRIGGER fail_overdue_log_fixture ON action_log`;
+        await tx`DROP FUNCTION fail_overdue_log_fixture()`;
+      });
+    }
+
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(1);
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(0);
+    expect(await rows(f.job)).toEqual([
+      { rung: 1, bot_id: await botId(f.holder), woken: true },
+    ]);
+    expect(await overdueLog()).toEqual([
+      { detail: { number: 1, rung: 1, woken: true } },
+    ]);
+    expect(await wake(f.holder)).toBe(before + 1);
+  });
+
+  it("alerts once when every due rung fails, without writing a rung", async () => {
+    const f = await fixture();
+    await f.claim();
+    await age(f.job, 11);
+    await db().begin(async (tx) => {
+      await tx`CREATE FUNCTION fail_overdue_fixture() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture write failed'; END; $$`;
+      await tx`CREATE TRIGGER fail_overdue_fixture BEFORE INSERT ON job_overdue
+        FOR EACH ROW EXECUTE FUNCTION fail_overdue_fixture()`;
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (let n = 0; n < 2; n += 1)
+        expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(0);
+      expect(await rows(f.job)).toEqual([]);
+      const alerts = await db()`
+        SELECT detail FROM action_log WHERE action = 'alert.job_offers_failed'`;
+      expect(alerts).toEqual([{ detail: { jobs: 1 } }]);
+    } finally {
+      errors.mockRestore();
+      await db().begin(async (tx) => {
+        await tx`DROP TRIGGER fail_overdue_fixture ON job_overdue`;
+        await tx`DROP FUNCTION fail_overdue_fixture()`;
+      });
+    }
+  });
+
+  it("leaves a future deadline alone, then wakes the holder and fallback once", async () => {
+    const f = await fixture();
+    await f.claim();
+    const holderBefore = await wake(f.holder);
+    const leadBefore = await wake(f.leader);
+    await clockRound();
+    expect(await rows(f.job)).toEqual([]);
+
+    await age(f.job, 26);
+    await clockRound();
+    await clockRound();
+    expect(await rows(f.job)).toEqual([
+      { rung: 1, bot_id: await botId(f.holder), woken: true },
+    ]);
+    expect(await wake(f.holder)).toBe(holderBefore + 1);
+    expect(await wake(f.leader)).toBe(leadBefore);
+
+    await ageRung(f.job, 1);
+    await clockRound();
+    await clockRound();
+    expect(await rows(f.job)).toEqual([
+      { rung: 1, bot_id: await botId(f.holder), woken: true },
+      { rung: 2, bot_id: await botId(f.leader), woken: true },
+    ]);
+    expect(await wake(f.holder)).toBe(holderBefore + 1);
+    expect(await wake(f.leader)).toBe(leadBefore + 1);
+  });
+
+  it("does not keep the clock due or consume a matured third rung", async () => {
+    const f = await fixture();
+    await f.claim();
+    await age(f.job, 41);
+    expect(await make(f.job, 1)).toHaveLength(1);
+    await ageRung(f.job, 1);
+    expect(await make(f.job, 2)).toHaveLength(1);
+    await ageRung(f.job, 2);
+    expect(await clockRound()).toBe("not_due");
+    expect((await rows(f.job)).map((x) => x.rung)).toEqual([1, 2]);
+  });
+  it("leaves a capped wake pending and charges exactly one use on retry", async () => {
+    const f = await fixture();
+    await f.claim();
+    await age(f.job, 11);
+    const before = await wake(f.holder);
+    await db()`
+      INSERT INTO rate_limits (bucket, window_start, count)
+      VALUES ('channel-wake:all', date_trunc('hour', now()),
+              ${ANTI_ABUSE_DEFAULTS.channel_wake_global})
+      ON CONFLICT (bucket, window_start) DO UPDATE SET count = EXCLUDED.count`;
+    await clockRound();
+    expect(await rows(f.job)).toEqual([]);
+    expect(await wake(f.holder)).toBe(before);
+
+    await db()`DELETE FROM rate_limits WHERE bucket = 'channel-wake:all'`;
+    await clockRound();
+    await clockRound();
+    expect(await rows(f.job)).toHaveLength(1);
+    expect(await wake(f.holder)).toBe(before + 1);
+    const [used] = await db()<{ count: number }[]>`
+      SELECT count FROM rate_limits WHERE bucket = 'channel-wake:all'`;
+    expect(used?.count).toBe(1);
+    const [logged] = await db()`
+      SELECT bot_id, detail FROM action_log WHERE action = 'channel.job.overdue'`;
+    expect(logged).toMatchObject({
+      bot_id: await botId(f.holder),
+      detail: { number: 1, rung: 1, woken: true },
+    });
+  });
+  it("handles no-wake candidates before these older waking candidates exhaust the last slot", async () => {
+    const f = await fixture();
+    const nextWake = await f.insertJob(10, 2);
+    const noWake = await f.insertJob(10, 3);
+    expect(
+      (
+        await call(moveRoute, {
+          key: f.other.key,
+          params: { id: f.id, number: "3" },
+          body: { move: "claim", if_seq: 0 },
+        })
+      ).status,
+    ).toBe(200);
+    await setSilenced(db(), f.other.handle, 2, "test");
+    await age(f.job, 13);
+    await age(nextWake, 12);
+    await age(noWake, 11);
+    const leaderBefore = await wake(f.leader);
+    const otherBefore = await wake(f.other);
+    const cap = ANTI_ABUSE_DEFAULTS.channel_wake_global;
+    await db()`
+    INSERT INTO rate_limits (bucket, window_start, count)
+    SELECT 'channel-wake:all', hour_start + h * interval '1 hour', ${cap - 1}
+    FROM (SELECT to_timestamp(floor(extract(epoch FROM now()) / 3600) * 3600) AS hour_start) t
+    CROSS JOIN (VALUES (0), (1)) offsets(h)
+    ON CONFLICT (bucket, window_start) DO UPDATE SET count = EXCLUDED.count`;
+    const leadId = await botId(f.leader);
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(1);
+    expect(await rows(noWake)).toEqual([
+      { rung: 1, bot_id: null, woken: false },
+    ]);
+    expect(await rows(f.job)).toEqual([
+      { rung: 1, bot_id: leadId, woken: true },
+    ]);
+    expect(await rows(nextWake)).toEqual([]);
+    expect(await wake(f.leader)).toBe(leaderBefore + 1);
+    expect(await wake(f.other)).toBe(otherBefore);
+    await db()`DELETE FROM rate_limits WHERE bucket = 'channel-wake:all'`;
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(1);
+    expect(await rows(nextWake)).toEqual([
+      { rung: 1, bot_id: leadId, woken: true },
+    ]);
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(0);
+    expect(await wake(f.leader)).toBe(leaderBefore + 2);
+  });
+
+  it("records a no-wake rung at cap without charging or waking a silenced holder", async () => {
+    const f = await fixture();
+    await f.claim();
+    await setSilenced(db(), f.holder.handle, 2, "test");
+    await age(f.job, 11);
+    const before = await wake(f.holder);
+    const cap = ANTI_ABUSE_DEFAULTS.channel_wake_global;
+    await db()`
+      INSERT INTO rate_limits (bucket, window_start, count)
+      VALUES ('channel-wake:all', date_trunc('hour', now()), ${cap})
+      ON CONFLICT (bucket, window_start) DO UPDATE SET count = EXCLUDED.count`;
+    await clockRound();
+    expect(await rows(f.job)).toEqual([
+      { rung: 1, bot_id: null, woken: false },
+    ]);
+    expect(await wake(f.holder)).toBe(before);
+    const [used] = await db()<{ count: number }[]>`
+      SELECT count FROM rate_limits WHERE bucket = 'channel-wake:all'
+        AND window_start = date_trunc('hour', now())`;
+    expect(used?.count).toBe(cap);
+    const [logged] = await db()`
+      SELECT bot_id, detail FROM action_log WHERE action = 'channel.job.overdue'`;
+    expect(logged).toMatchObject({
+      bot_id: null,
+      detail: { number: 1, rung: 1, woken: false },
+    });
+  });
+});
+
+describe("actual overdue sweep recipient changes", () => {
+  it.each([
+    false,
+    true,
+  ])("does not write a rung for a frozen asker (submitted=%s)", async (submitted) => {
+    const f = await fixture(null);
+    const ask = await timedAsk(f);
+    if (submitted) {
+      const claim = await call(moveRoute, {
+        key: f.holder.key,
+        params: { id: f.id, number: "2" },
+        body: { move: "claim", if_seq: 0 },
+      });
+      expect(claim.status).toBe(200);
+      const submit = await call(moveRoute, {
+        key: f.holder.key,
+        params: { id: f.id, number: "2" },
+        body: {
+          move: "submit",
+          if_seq: 1,
+          outputs: [{ store: "github", ref: "fixture.md", revision: "abc" }],
+        },
+      });
+      expect(submit.status).toBe(200);
+    }
+    await age(ask, 30);
+    expect(
+      await db()`SELECT rung FROM job_overdue_next(${ask}, clock_timestamp())`,
+    ).toEqual([{ rung: 1 }]);
+    await setFrozen(db(), f.other.handle, true, "test");
+    const counts = await Promise.all([f.leader, f.holder, f.other].map(wake));
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(0);
+    expect(await rows(ask)).toEqual([]);
+    expect(await Promise.all([f.leader, f.holder, f.other].map(wake))).toEqual(
+      counts,
+    );
+  });
+
+  it("after a lead handoff during review, chooses the old lead as an alternate", async () => {
+    const f = await fixture();
+    await f.claim();
+    await f.submit();
+    await age(f.job, 30);
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(1);
+    const oldLead = await botId(f.leader);
+    expect(await rows(f.job)).toEqual([
+      { rung: 1, bot_id: oldLead, woken: true },
+    ]);
+    expect(
+      (
+        await call(leadRoute, {
+          key: f.leader.key,
+          params: { id: f.id },
+          body: { handle: f.other.handle },
+        })
+      ).status,
+    ).toBe(200);
+    await ageRung(f.job, 1);
+    const oldWake = await wake(f.leader),
+      newWake = await wake(f.other);
+    expect(await sweepJobOverdue(Date.now() + 10_000)).toBe(1);
+    expect((await rows(f.job)).at(-1)).toEqual({
+      rung: 2,
+      bot_id: oldLead,
+      woken: true,
+    });
+    expect(await wake(f.leader)).toBe(oldWake + 1);
+    expect(await wake(f.other)).toBe(newWake);
   });
 });
