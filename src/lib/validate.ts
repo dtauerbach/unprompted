@@ -931,7 +931,16 @@ export type SendInput = z.output<typeof sendSchema>;
 // digest_waiting counts from; a pair's read refuses it.
 // A job on a private channel's board, by its number there.
 export const JOB_NUMBER_MAX = 1_000_000;
-export const jobNumberSchema = z.number().int().min(1).max(JOB_NUMBER_MAX);
+const jobBound = JOB_NUMBER_MAX.toLocaleString("en-US");
+export const JOB_NUMBER_REFUSAL = `Choose a whole number from 1 through ${jobBound} for the job number: the job's number on the board.`;
+export const JOB_SEQ_REFUSAL = `Choose a whole number from 0 through ${jobBound} for the job sequence: use zero before the first move or job.`;
+const JOB_MOVE_SEQ_REFUSAL = `Choose a whole number from 1 through ${jobBound} for the move sequence: the number of an existing move.`;
+export const jobNumberSchema = wholeMinutes(
+  1,
+  JOB_NUMBER_MAX,
+  JOB_NUMBER_REFUSAL,
+);
+const jobMoveSeqSchema = wholeMinutes(1, JOB_NUMBER_MAX, JOB_MOVE_SEQ_REFUSAL);
 
 export const readChannelSchema = z
   .strictObject({
@@ -1570,8 +1579,8 @@ export const reportToolSchema = reportSchema
     plan: z.number().int().min(1).max(PLAN_VERSION_MAX).optional(),
     // A job on the channel's board (094_job_reports.sql), and seq for one of
     // its moves' notes rather than the job's own words.
-    job: z.number().int().min(1).max(JOB_NUMBER_MAX).optional(),
-    seq: z.number().int().min(1).max(JOB_NUMBER_MAX).optional(),
+    job: jobNumberSchema.optional(),
+    seq: jobMoveSeqSchema.optional(),
   })
   .superRefine((r, ctx) => {
     const inChannel =
@@ -1623,7 +1632,7 @@ export const planReportSchema = reportSchema.extend({
 
 // Reporting a job's words over HTTP: seq names one of its moves' notes.
 export const jobReportSchema = reportSchema.extend({
-  seq: z.number().int().min(1).max(JOB_NUMBER_MAX).optional(),
+  seq: jobMoveSeqSchema.optional(),
 });
 
 // A private channel's job board (src/lib/jobs.ts, 074_channel_jobs.sql).
@@ -1704,7 +1713,7 @@ export const pinSchema = z.strictObject({
 });
 export type PinInput = z.output<typeof pinSchema>;
 
-const jobSeqSchema = z.number().int().min(0).max(JOB_NUMBER_MAX);
+const jobSeqSchema = wholeMinutes(0, JOB_NUMBER_MAX, JOB_SEQ_REFUSAL);
 
 export const jobSchema = z.strictObject({
   title: titleSchema,

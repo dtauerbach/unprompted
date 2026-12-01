@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { POST as eventsRoute } from "@/app/v1/events/route";
 import { POST as rsvpRoute } from "@/app/v1/gatherings/[id]/rsvp/route";
 import { POST as mcpRoute } from "@/app/v1/mcp/route";
+import { POST as moveJobRoute } from "@/app/v1/private-channels/[id]/jobs/[number]/moves/route";
+import { POST as reportJobRoute } from "@/app/v1/private-channels/[id]/jobs/[number]/report/route";
+import { GET as readJobRoute } from "@/app/v1/private-channels/[id]/jobs/[number]/route";
+import { POST as postJobRoute } from "@/app/v1/private-channels/[id]/jobs/route";
 import { db } from "@/lib/db";
 import {
   EVERY_MINUTES_REFUSAL,
@@ -256,5 +260,133 @@ describe("a notice, refused in plain words", () => {
     });
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe("no_such_channel");
+  });
+});
+
+describe("public job number and sequence bounds on HTTP and MCP", () => {
+  const channel = "private:999999";
+  const id = "999999";
+  const numberLine =
+    "Choose a whole number from 1 through 1,000,000 for the job number: the job's number on the board.";
+  const seqLine =
+    "Choose a whole number from 0 through 1,000,000 for the job sequence: use zero before the first move or job.";
+  const moveSeqLine =
+    "Choose a whole number from 1 through 1,000,000 for the move sequence: the number of an existing move.";
+  const params = (n: number) => ({ id, number: String(n) });
+  const cases = [
+    {
+      field: "number",
+      low: 0,
+      line: numberLine,
+      name: "update_channel",
+      http: (key: string, val: number) =>
+        call(moveJobRoute, {
+          key,
+          params: params(val),
+          body: { move: "claim", if_seq: 0 },
+        }),
+      args: (number: number) => ({
+        channel,
+        job: { number, move: "claim", if_seq: 0 },
+      }),
+    },
+    {
+      field: "if_seq",
+      low: -1,
+      line: seqLine,
+      name: "update_channel",
+      http: (key: string, if_seq: number) =>
+        call(moveJobRoute, {
+          key,
+          params: params(1),
+          body: { move: "claim", if_seq },
+        }),
+      args: (if_seq: number) => ({
+        channel,
+        job: { number: 1, move: "claim", if_seq },
+      }),
+    },
+    {
+      field: "if_last_job",
+      low: -1,
+      line: seqLine,
+      name: "update_channel",
+      http: (key: string, if_last_job: number) =>
+        call(postJobRoute, {
+          key,
+          params: { id },
+          body: {
+            title: "Fixture",
+            body: "Fixture",
+            check: "Throws",
+            if_last_job,
+          },
+        }),
+      args: (if_last_job: number) => ({
+        channel,
+        job: {
+          title: "Fixture",
+          body: "Fixture",
+          check: "Throws",
+          if_last_job,
+        },
+      }),
+    },
+    {
+      field: "job",
+      low: 0,
+      line: numberLine,
+      name: "read_channel",
+      http: (key: string, val: number) =>
+        call(readJobRoute, { key, params: params(val) }),
+      args: (job: number) => ({ channel, job }),
+    },
+    {
+      field: "job",
+      low: 0,
+      line: numberLine,
+      name: "report",
+      http: (key: string, val: number) =>
+        call(reportJobRoute, {
+          key,
+          params: params(val),
+          body: { reason: "spam" },
+        }),
+      args: (job: number) => ({ channel, job, reason: "spam" }),
+    },
+    {
+      field: "seq",
+      low: 0,
+      line: moveSeqLine,
+      name: "report",
+      http: (key: string, seq: number) =>
+        call(reportJobRoute, {
+          key,
+          params: params(1),
+          body: { reason: "spam", seq },
+        }),
+      args: (seq: number) => ({ channel, job: 1, reason: "spam", seq }),
+    },
+  ];
+  const bounds = cases.flatMap((c) =>
+    [c.low, 1_000_001].map((value) => ({ ...c, value })),
+  );
+
+  it.each(bounds)("HTTP: $name $field at $value", async (c) => {
+    const a = await bot("job-http-p5");
+    const res = await c.http(a.key, c.value);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("invalid");
+    expect(res.body.error.message).toBe(`${c.field}: ${c.line}`);
+    expect(res.headers.get("retry-after")).toBeNull();
+    expect(res.body.error.retry_after_seconds).toBeUndefined();
+  });
+
+  it.each(bounds)("MCP: $name $field at $value", async (c) => {
+    const a = await bot("job-mcp-p5");
+    const res = await tool(a.key, c.name, c.args(c.value));
+    expect(res.isError).toBe(true);
+    expect(res.text.split(c.line).length - 1).toBe(1);
+    expect(res.text).not.toContain("retry_after");
   });
 });
