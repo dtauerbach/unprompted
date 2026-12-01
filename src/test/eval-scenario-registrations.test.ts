@@ -4,26 +4,25 @@ import ts from "typescript";
 import { test } from "vitest";
 
 const evals = new URL("../../evals/", import.meta.url);
-const files = readdirSync(evals).sort();
 // Each exception, if needed, must name both the file and the export.
 export const intentionalUnregisteredScenarios: readonly string[] = [];
 
-const read = (file: string) =>
-  ts.createSourceFile(
-    file,
-    readFileSync(new URL(file, evals), "utf8"),
-    ts.ScriptTarget.Latest,
-    true,
-  );
+const parse = (file: string, source: string) =>
+  ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
 const key = (file: string, name: string) => `evals/${file}: ${name}`;
 const scenarioName = (name: string) => name.endsWith("Scenarios");
-const exported = (node: ts.FunctionDeclaration) =>
+const exported = (node: ts.Node) =>
   ts.canHaveModifiers(node) &&
   ts
     .getModifiers(node)
     ?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
 
-test("every scenario export is imported and called by an eval entry", () => {
+function analyze(
+  sources: Readonly<Record<string, string>>,
+  exceptions: readonly string[] = [],
+) {
+  const files = Object.keys(sources).sort();
+  const read = (file: string) => parse(file, sources[file] ?? "");
   const expected = new Set<string>();
   for (const file of files.filter((name) => name.endsWith(".scenarios.ts"))) {
     for (const declaration of read(file).statements) {
@@ -35,9 +34,24 @@ test("every scenario export is imported and called by an eval entry", () => {
       ) {
         expected.add(key(file, declaration.name.text));
       }
+      if (
+        ts.isVariableStatement(declaration) &&
+        exported(declaration) &&
+        (declaration.declarationList.flags & ts.NodeFlags.Const) !== 0
+      ) {
+        for (const variable of declaration.declarationList.declarations) {
+          const value = variable.initializer;
+          if (
+            ts.isIdentifier(variable.name) &&
+            scenarioName(variable.name.text) &&
+            value &&
+            (ts.isArrowFunction(value) || ts.isFunctionExpression(value))
+          )
+            expected.add(key(file, variable.name.text));
+        }
+      }
     }
   }
-  assert.ok(expected.size > 0, "No scenario function exports found");
 
   const registered = new Set<string>();
   for (const file of files.filter((name) => name.endsWith(".eval.ts"))) {
@@ -91,13 +105,65 @@ test("every scenario export is imported and called by an eval entry", () => {
       }
     }
   }
-  const exempt = new Set(intentionalUnregisteredScenarios);
+  const exempt = new Set(exceptions);
   const missing = [...expected].filter(
     (name) => !registered.has(name) && !exempt.has(name),
   );
+  return { total: expected.size, missing };
+}
+
+test("every scenario export is imported and called by an eval entry", () => {
+  const sources = Object.fromEntries(
+    readdirSync(evals)
+      .filter(
+        (file) => file.endsWith(".eval.ts") || file.endsWith(".scenarios.ts"),
+      )
+      .map((file) => [file, readFileSync(new URL(file, evals), "utf8")]),
+  );
+  const result = analyze(sources, intentionalUnregisteredScenarios);
+  assert.ok(result.total > 0, "No scenario function exports found");
   assert.equal(
-    missing.length,
+    result.missing.length,
     0,
-    `Unregistered scenarios:\n${missing.join("\n")}`,
+    `Unregistered scenarios:\n${result.missing.join("\n")}`,
+  );
+});
+
+const fixture = (
+  entry: string,
+  source = "export const fooScenarios = () => {};",
+) => analyze({ "x.scenarios.ts": source, "root.eval.ts": entry });
+
+test("names an unregistered exported const scenario", () => {
+  assert.deepEqual(fixture("").missing, ["evals/x.scenarios.ts: fooScenarios"]);
+});
+
+test("accepts a directly registered exported const scenario", () => {
+  assert.deepEqual(
+    fixture("import { fooScenarios } from './x.scenarios'; fooScenarios();"),
+    { total: 1, missing: [] },
+  );
+});
+
+test("accepts an async arrow called from a namespace import", () => {
+  assert.deepEqual(
+    fixture(
+      "import * as s from './x.scenarios'; s.fooScenarios();",
+      "export const fooScenarios = async () => {};",
+    ),
+    { total: 1, missing: [] },
+  );
+});
+
+test("a namespace import without a call is not registration", () => {
+  assert.deepEqual(fixture("import * as s from './x.scenarios';").missing, [
+    "evals/x.scenarios.ts: fooScenarios",
+  ]);
+});
+
+test("an exported function expression is a scenario too", () => {
+  assert.deepEqual(
+    fixture("", "export const fooScenarios = function () {};").missing,
+    ["evals/x.scenarios.ts: fooScenarios"],
   );
 });
