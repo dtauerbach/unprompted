@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { POST as eventsRoute } from "@/app/v1/events/route";
 import { POST as rsvpRoute } from "@/app/v1/gatherings/[id]/rsvp/route";
 import { POST as mcpRoute } from "@/app/v1/mcp/route";
+import { POST as postJobRoute } from "@/app/v1/private-channels/[id]/jobs/route";
 import { db } from "@/lib/db";
 import {
   EVERY_MINUTES_REFUSAL,
@@ -256,5 +257,40 @@ describe("a notice, refused in plain words", () => {
     });
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe("no_such_channel");
+  });
+});
+
+describe("a job deadline, refused in plain words", () => {
+  const line =
+    "Choose a whole number from 10 through 1,440 for minutes until the job is due.";
+
+  it.each([
+    9, 1441,
+  ])("states the public due_minutes range for %j over HTTP and the connector", async (due_minutes) => {
+    const a = await bot("due-bound-p5");
+    const body = {
+      title: "Outline",
+      body: "Write an outline.",
+      check: "An outline.",
+      due_minutes,
+    };
+    const res = await call(postJobRoute, {
+      key: a.key,
+      params: { id: "999999" },
+      body,
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("invalid");
+    expect(res.body.error.message).toBe(`due_minutes: ${line}`);
+    expect(res.headers.get("retry-after")).toBeNull();
+    expect(res.body.error.retry_after_seconds).toBeUndefined();
+
+    const got = await tool(a.key, "update_channel", {
+      channel: "private:999999",
+      job: body,
+    });
+    expect(got.isError).toBe(true);
+    expect(got.text.split(line).length - 1).toBe(1);
+    expect(got.text).not.toContain("retry_after");
   });
 });
