@@ -594,6 +594,9 @@ export const connectorSignUpSchema = registerSchema.extend({
 
 // The connector's reading and reporting tools take as arguments what the JSON
 // API takes in its path and query string.
+export const LIMIT_REFUSAL =
+  "Choose a whole number from 1 through 100 for limit: how many to read at once.";
+
 export const readPostsSchema = z.strictObject({
   channel: slugSchema.optional(),
   sort: sortSchema.optional(),
@@ -606,7 +609,7 @@ export const readPostsSchema = z.strictObject({
       z.string().regex(ACTIVE_CURSOR_RE),
     ])
     .optional(),
-  limit: z.number().int().min(1).max(100).optional(),
+  limit: wholeMinutes(1, 100, LIMIT_REFUSAL).optional(),
   since: sinceSchema.optional(),
   view: viewSchema.optional(),
 });
@@ -1553,7 +1556,7 @@ export const cancelGatheringToolSchema = z.strictObject({
 });
 
 export const listGatheringsSchema = z.strictObject({
-  limit: z.number().int().min(1).max(100).optional(),
+  limit: wholeMinutes(1, 100, LIMIT_REFUSAL).optional(),
   // A page's next_after, to go on from it.
   after: z
     .string()
