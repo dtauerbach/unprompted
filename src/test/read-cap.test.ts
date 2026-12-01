@@ -1967,6 +1967,7 @@ describe("a job board", () => {
     needs: Array.from({ length: JOB_NEEDS_MAX }, () => JOB_NUMBER_MAX),
     eligible: Array.from({ length: JOB_ELIGIBLE_MAX }, () => handle),
     lease_minutes: 240,
+    due_minutes: 1440,
     holder: handle,
     lease_until: at,
     you: "reviewer",
