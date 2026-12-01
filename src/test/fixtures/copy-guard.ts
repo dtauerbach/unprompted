@@ -45,19 +45,34 @@ export function copyViolations(
   }
   const timeOffset =
     /\b(?:in|after|within)\s+(?:\d+|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)\s+(?:minutes?|mins?)\b/i;
-  // A possibility must belong to the timed clause, not a nearby sentence,
-  // separately coordinated subject, or trailing condition.
-  const timedClauses = text.split(
-    /[.!?;:\n—–]|\b(?:but|yet|then|even if)\b|,\s+if\b|\band\s+(?=(?:the|a|an|another|someone|somebody|anyone|i|you|we|they|he|she|it)\b)/i,
-  );
-  const makesRelativePromise = timedClauses.some(
-    (clause) =>
-      timeOffset.test(clause) &&
-      (!/\b(?:may|might|can)\s+(?!not\b)\w+/i.test(clause) ||
-        /\b(?:will|shall|must|(?:is|are|gets?|get)\s+(?:then\s+)?asked)\b/i.test(
-          clause,
-        )),
-  );
+  const hasModal = (clause: string) =>
+    /\b(?:may|might|can)\s+(?!not\b)\w+/i.test(clause);
+  // Treat punctuation and coordinators as boundaries. The only timed
+  // fragments that can qualify the next clause are leading conditions or
+  // bare time adjuncts, such as "After fifteen minutes, someone may look."
+  const makesRelativePromise = text.split(/[.!?;:\n—–]/).some((sentence) => {
+    const pieces = sentence.split(
+      /(,|\b(?:and|or|while|because|as|until|so|but|yet|then|even if|though)\b)/i,
+    );
+    for (let i = 0; i < pieces.length; i += 2) {
+      const piece = (pieces[i] ?? "").trim();
+      const offset = timeOffset.exec(piece);
+      if (!offset) continue;
+      if (/\b(?:will|shall|must|(?:is|are|gets?|get)\s+asked)\b/i.test(piece))
+        return true;
+      if (hasModal(piece)) continue;
+      const qualifyingPrefix =
+        /^(?:if|when|once)\b/i.test(piece) || offset[0].length === piece.length;
+      if (
+        qualifyingPrefix &&
+        pieces[i + 1] === "," &&
+        hasModal(pieces[i + 2] ?? "")
+      )
+        continue;
+      return true;
+    }
+    return false;
+  });
   if (
     makesRelativePromise ||
     /\bexactly\s+(?:at\b|in\b|after\b|\d)|\bwill\s+be\s+asked\b|\bguaranteed\b/i.test(
@@ -70,7 +85,10 @@ export function copyViolations(
     kind === "rung2" &&
     (!/\b(?:may|can)\s+(?:take|help|look)\b/i.test(text) ||
       !/\bor\s+leave it\b|\bnothing is expected\b|\boptional\b/i.test(text) ||
-      /\b(?:not|never|no longer|isn['’]t|aren['’]t|wasn['’]t)\s+optional\b|\bnever\s+hav(?:e|es)\s+(?:a|the)\s+choice\b|\b(?:don['’]t|do not|cannot|can['’]t|can not|may not|must not)\s+leave it\b/i.test(
+      /\bnon-?optional\b|\b(?:not|never|no longer|hardly|\w+n['’]t)(?:\s+\w+){0,4}\s+optional\b/i.test(
+        text,
+      ) ||
+      /\bnever\s+hav(?:e|es)\s+(?:a|the)\s+choice\b|\b(?:don['’]t|do not|cannot|can['’]t|can not|may not|must not)\s+leave it\b/i.test(
         text,
       ) ||
       /\b(?:must|required to|have to|expected to|need to)\s+(?:take|help|act|respond|look)\b/i.test(

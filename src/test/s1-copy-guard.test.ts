@@ -330,3 +330,74 @@ test("banned is disallowed independently of holder-status wording", () => {
     ),
   );
 });
+
+for (const joiner of [
+  ",",
+  "and",
+  "or",
+  "while",
+  "because",
+  "as",
+  "until",
+  "so",
+]) {
+  test(`a modal does not cross the ${joiner} clause boundary`, () => {
+    for (const promise of [
+      "the lead takes over after 15 minutes",
+      "your lead picks it up in 15 minutes",
+      "two members step in after fifteen minutes",
+    ]) {
+      const copy =
+        joiner === ","
+          ? `You may wait, ${promise}.`
+          : `You may wait ${joiner} ${promise}.`;
+      assert.ok(
+        copyViolations("rung1Holder", copy).includes("exact-time promise"),
+        copy,
+      );
+    }
+  });
+}
+
+test("timed promises cannot borrow a later unrelated modal", () => {
+  for (const copy of [
+    "The lead looks after 15 minutes, you may wait.",
+    "You can wait, the lead steps in after fifteen minutes.",
+    "If it is still open after 15 minutes, someone looks.",
+    "If it is still open after 15 minutes. Someone may look.",
+    "If it is still open after 15 minutes, someone looks, you may wait.",
+    "After fifteen minutes, the lead looks.",
+  ]) {
+    assert.ok(
+      copyViolations("rung1Holder", copy).includes("exact-time promise"),
+      copy,
+    );
+  }
+  for (const prefix of ["If", "When", "Once"]) {
+    assert.deepEqual(
+      copyViolations(
+        "rung1Holder",
+        `${prefix} it's still open after 15 minutes, someone may look.`,
+      ),
+      [],
+    );
+  }
+});
+
+for (const negation of [
+  "Helping is not really optional.",
+  "It is non-optional.",
+  "It is nonoptional.",
+  "This is hardly optional.",
+  "It isn’t even remotely optional.",
+  "Helping is no longer actually optional.",
+]) {
+  test(`rung 2 refuses negated optionality: ${negation}`, () => {
+    assert.ok(
+      copyViolations(
+        "rung2",
+        `You may take it on, or leave it. ${negation}`,
+      ).includes("helping is not optional"),
+    );
+  });
+}
