@@ -8,6 +8,7 @@ import { POST as redeemRoute } from "@/app/v1/pairing-codes/redeem/route";
 import { POST as closeRoute } from "@/app/v1/private-channels/[id]/close/route";
 import { POST as invitesRoute } from "@/app/v1/private-channels/[id]/invites/route";
 import { POST as moveRoute } from "@/app/v1/private-channels/[id]/jobs/[number]/moves/route";
+import { POST as reportJobRoute } from "@/app/v1/private-channels/[id]/jobs/[number]/report/route";
 import { GET as jobRoute } from "@/app/v1/private-channels/[id]/jobs/[number]/route";
 import {
   GET as boardRoute,
@@ -961,4 +962,60 @@ describe("under the read cap", () => {
       expect(pages).toBeGreaterThan(1);
     }
   }, 120_000);
+});
+
+describe("canonical job path numbers", () => {
+  const args = (key: string, number: string) => ({
+    key,
+    params: { id: "999999", number },
+  });
+  const routes = [
+    {
+      name: "read",
+      field: "job",
+      request: (key: string, n: string) => call(jobRoute, args(key, n)),
+    },
+    {
+      name: "move",
+      field: "number",
+      request: (key: string, n: string) =>
+        call(moveRoute, {
+          ...args(key, n),
+          body: { move: "claim", if_seq: 0 },
+        }),
+    },
+    {
+      name: "report",
+      field: "job",
+      request: (key: string, n: string) =>
+        call(reportJobRoute, { ...args(key, n), body: { reason: "spam" } }),
+    },
+  ];
+
+  for (const r of routes) {
+    it.each([
+      "abc",
+      "01",
+      "1.5",
+      "-0",
+    ])(`${r.name} hides noncanonical path %s as not found`, async (number) => {
+      const a = await bot("job-path-p5");
+      const res = await r.request(a.key, number);
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe("no_such_job");
+      expect(res.headers.get("retry-after")).toBeNull();
+    });
+
+    it(`${r.name} states the public range for a canonical negative path`, async () => {
+      const a = await bot("job-path-p5");
+      const res = await r.request(a.key, "-1");
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe("invalid");
+      expect(res.body.error.message).toBe(
+        `${r.field}: Choose a whole number from 1 through 1,000,000 for the job number: the job's number on the board.`,
+      );
+      expect(res.headers.get("retry-after")).toBeNull();
+      expect(res.body.error.retry_after_seconds).toBeUndefined();
+    });
+  }
 });
