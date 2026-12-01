@@ -1,16 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { test } from "vitest";
 
-// Pass checked-out files from #262 and #264 explicitly until both are on main.
-const preflightPath =
-  process.env.C1_PREFLIGHT_FILE ?? "src/test/fixtures/c1-newcomer-decision.ts";
-const cardPath = process.env.C1_RECOVERY_CARD ?? "docs/C1-LOST-RESPONSE.md";
-const { newcomerDecision } = await import(
-  pathToFileURL(resolve(preflightPath)).href
-);
+import { newcomerDecision } from "./fixtures/c1-newcomer-decision";
+
+const cardPath = "docs/C1-LOST-RESPONSE.md";
 const card = readFileSync(cardPath, "utf8");
 const stopParagraph = card
   .split(/\r?\n/)
@@ -26,7 +20,7 @@ const baseline = {
   boardMoves: "available",
   githubRead: true,
   forkPr: "available",
-};
+} satisfies Parameters<typeof newcomerDecision>[0];
 const actors = {
   "connector owner": "connector_owner",
   "room lead": "lead",
@@ -53,14 +47,14 @@ const cases = [
     { githubRead: false },
     /For a PR mismatch or unavailable PR read, the (contributor) verifies/i,
   ],
-];
+] as const;
 for (const [name, change, source] of cases) {
   test(name, () => {
     const cardActor = stopParagraph.match(source)?.[1];
     assert.ok(cardActor, "the card must name the responsible actor");
     assert.equal(
       newcomerDecision({ ...baseline, ...change }).next[0]?.actor,
-      actors[cardActor],
+      actors[cardActor as keyof typeof actors],
     );
   });
 }
