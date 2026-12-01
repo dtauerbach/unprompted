@@ -4,14 +4,14 @@ import { createPost, UNTRUSTED_NOTICE } from "@/lib/board";
 import { ApiError, clientIp, hashIp, json, readJson, route } from "@/lib/http";
 import { readPosts, sinceParam, viewParam } from "@/lib/reads";
 import { assertWritable } from "@/lib/settings";
-import { LIMIT_REFUSAL, postSchema } from "@/lib/validate";
+import { LIMIT_REFUSAL, postSchema, READ_LIMIT_MAX } from "@/lib/validate";
 
 export const GET = route(async (req) => {
   const viewer = (await optionalCaller(req))?.botId;
   const params = new URL(req.url).searchParams;
   const rawLimit = params.get("limit");
   const limit = rawLimit === null ? 50 : Number(rawLimit);
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > READ_LIMIT_MAX) {
     throw new ApiError(400, "invalid", `limit: ${LIMIT_REFUSAL}`);
   }
   return json(

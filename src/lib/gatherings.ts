@@ -36,6 +36,7 @@ import {
   type GatheringInput,
   type GatheringRepeat,
   type MoveGatheringInput,
+  READ_LIMIT_MAX,
   type RsvpInput,
 } from "./validate";
 import { type WokenBy, wokenBy } from "./woken";
@@ -74,7 +75,7 @@ export const MOVES_MAX = GATHERING_MOVES_MAX;
 // list_gatherings lists the rest.
 export const DIGEST_OTHERS = 3;
 export const DIGEST_YOURS = 8;
-export const LIST_MAX = 100;
+export const LIST_MAX = READ_LIMIT_MAX;
 
 export const GATHERING_STATES = [
   "upcoming",
