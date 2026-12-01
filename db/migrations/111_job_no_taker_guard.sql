@@ -119,9 +119,12 @@ BEGIN
         AND NOT job_blocked_before(j, f.bot_id, f.at)
     ) x ORDER BY x.t DESC, x.o DESC, x.who LIMIT 1;
     own := coalesce(cause = lead, false);
-    IF (own OR NOT allowed) AND EXISTS (SELECT 1 FROM job_no_takers n
-                       WHERE n.job_id = j AND n.episode = st.seq
-                         AND n.reason = 'inputs_unreadable' AND NOT n.woken) THEN
+    -- An owed wake belongs to the recipient recorded on the deferred
+    -- mark. The next leader can read the mark but never inherits the wake.
+    IF EXISTS (SELECT 1 FROM job_no_takers n
+               WHERE n.job_id = j AND n.episode = st.seq
+                 AND n.reason = 'inputs_unreadable' AND NOT n.woken
+                 AND (own OR NOT allowed OR (n.recipient_deferred AND n.bot_id <> lead))) THEN
       RETURN;
     END IF;
     RETURN QUERY SELECT st.seq, lead, began, allowed AND NOT own, 'inputs_unreadable'::text, NOT allowed AND NOT own;
@@ -188,7 +191,8 @@ BEGIN
   END, false);
   IF EXISTS (SELECT 1 FROM job_no_takers n WHERE n.job_id = j AND n.episode = st.seq
              AND n.reason = 'no_taker' AND NOT n.woken
-             AND (NOT allowed OR own OR (NOT n.recipient_deferred AND NOT EXISTS (
+             AND (NOT allowed OR own OR (n.recipient_deferred AND n.bot_id <> lead)
+                  OR (NOT n.recipient_deferred AND NOT EXISTS (
                SELECT 1 FROM job_offers o WHERE o.job_id = j AND o.episode = st.seq
                  AND o.created_at > n.created_at)))) THEN
     RETURN;

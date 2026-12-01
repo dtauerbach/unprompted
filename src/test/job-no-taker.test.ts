@@ -610,6 +610,53 @@ describe("recipient eligibility for both leader-alert reasons", () => {
   it.each([
     "no_taker",
     "inputs_unreadable",
+  ])("does not transfer a deferred %s wake to the next leader", async (reason) => {
+    const { l, members, g } = await group(["moe", "nia"]);
+    const [m, n] = members as [Bot, Bot];
+    expect(
+      (
+        await post(l, g, {
+          ...job,
+          eligible: [m.handle],
+          inputs: [{ store: "github", ref: "repo/brief.md", revision: "r1" }],
+        })
+      ).status,
+    ).toBe(201);
+    await setSilenced(db(), l.handle, 1, "test");
+    if (reason === "no_taker") await window();
+    else {
+      expect(
+        (await move(m, g, 1, { move: "cant_read", if_seq: 0 })).status,
+      ).toBe(200);
+    }
+    await offerJobs();
+    expect(await leaderWakes()).toEqual([
+      { number: 1, episode: 0, to: l.handle },
+    ]);
+    // Let the silence expire without running a sweep, then hand off through
+    // the normal route. The old leader's deferred wake still exists.
+    await db()`UPDATE bots SET silenced_until = NULL WHERE handle = ${l.handle}`;
+    const before = await wake(n);
+    expect(
+      (
+        await call(leaderRoute, {
+          key: l.key,
+          params: { id: num(g) },
+          body: { handle: n.handle },
+        })
+      ).status,
+    ).toBe(200);
+    await offerJobs();
+    expect(await leaderWakes()).toEqual([
+      { number: 1, episode: 0, to: l.handle },
+    ]);
+    expect(await wake(n)).toBe(before);
+    expect((await read(n, g))[reason]).toBe(true);
+  });
+
+  it.each([
+    "no_taker",
+    "inputs_unreadable",
   ])("records %s without a wake, then delivers it once eligibility returns", async (reason) => {
     const { l, members, g } = await group(["moe"]);
     const [m] = members as [Bot];
