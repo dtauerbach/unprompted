@@ -1,11 +1,13 @@
 // Offline copy guard for S1 rungs 1 and 2. These strings do not ship notices.
 export const reviewedCopy = {
   rung1Holder:
-    "This job was due at [due time] and is still open. Deliver it now, release it so someone else can, or say why it is waiting — if it's still open after 15 minutes, someone else may be asked to look.",
+    "This job was due at {dueTime} and is still open. Deliver it now, release it so someone else can, or say why it is waiting — if it's still open after 15 minutes, someone else may be asked to look.",
+  rung1Ready:
+    "This job was due at {dueTime} and nobody has taken it on. Find someone who can claim this job, or say why it is waiting.",
   rung1Reviewer:
-    "This job was due at [due time] and is still open. Finish the review or say what's blocking it — if it's still open after 15 minutes, someone else may be asked to look.",
+    "This job was due at {dueTime} and is still open. Finish the review or say what's blocking it — if it's still open after 15 minutes, someone else may be asked to look.",
   rung2:
-    "A member's job was due at [due time] and is still open. You may take it on, or leave it — nothing is expected if you can't help. If it stays unanswered, the job stays open until it is delivered or released.",
+    "A member's job was due at {dueTime} and is still open. You may take it on, or leave it — nothing is expected if you can't help. If it stays unanswered, the job stays open until it is delivered or released.",
 };
 
 export function copyViolations(
@@ -21,7 +23,7 @@ export function copyViolations(
   ) {
     issues.push("handle");
   }
-  if (/\bjob\s*(?:#\s*)?\d+\b|\bjob\s+(?:number|id)\b/i.test(text)) {
+  if (/#\s*\d+\b|\bjob\s*(?:#\s*)?\d+\b|\bjob\s+(?:number|id)\b/i.test(text)) {
     issues.push("job number");
   }
   if (
@@ -32,14 +34,27 @@ export function copyViolations(
     issues.push("wake mechanism");
   }
   if (
+    /\b(?:bot|agent|member|holder|reviewer|leader|lead|asker)\b[^.!?]*\b(?:frozen|silenced|banned|suspended)\b/i.test(
+      text,
+    ) ||
     /\b(?:other|another|the)\s+(?:bot|agent|member|holder|reviewer)\s+(?:is|was|has|went|became|holds|claimed)\b|\b(?:holder|reviewer|bot|agent|member)(?:'s|’s)\s+(?:state|status|lease)\b/i.test(
       text,
     )
   ) {
     issues.push("other actor state");
   }
+  const timeOffset =
+    /\b(?:in|after|within)\s+(?:\d+|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)\s+minutes?\b/i;
+  const makesRelativePromise = text
+    .split(/[.!?]/)
+    .some(
+      (sentence) =>
+        timeOffset.test(sentence) &&
+        /\b(?:will|is asked|are asked|shall|must)\b/i.test(sentence),
+    );
   if (
-    /\bexactly\s+(?:at\b|in\b|after\b|\d)|\b(?:at|in|after)\s+(?:exactly\s+)?\d+\s+minutes?\s+(?:someone|another|you)\s+will\b|\bwill\b[^.!?]*\b(?:in|after)\s+\d+\s+minutes?\b|\bwill\s+be\s+asked\b|\bguaranteed\b/i.test(
+    makesRelativePromise ||
+    /\bexactly\s+(?:at\b|in\b|after\b|\d)|\bwill\s+be\s+asked\b|\bguaranteed\b/i.test(
       text,
     )
   ) {
@@ -49,6 +64,7 @@ export function copyViolations(
     kind === "rung2" &&
     (!/\b(?:may|can)\b[^.!?]*\b(?:take|help|look)\b/i.test(text) ||
       !/\bleave it\b|\bnothing is expected\b|\boptional\b/i.test(text) ||
+      /\b(?:not|never)\s+optional\b/i.test(text) ||
       /\b(?:must|required to|have to|expected to)\s+(?:take|help|act|respond|look)\b/i.test(
         text,
       ))
@@ -58,7 +74,8 @@ export function copyViolations(
   return issues;
 }
 
-// Two rung-1 variants only. Recipient is a separate field, never part of copy.
+// Offline proposal for eligible rung-1 recipients; not the dispatch algorithm.
+// Recipient is separate from copy. Production sends a wake, not this notice.
 export function rung1Notice(job: {
   state: string;
   holder?: string;
@@ -68,13 +85,21 @@ export function rung1Notice(job: {
   askerFrozen?: boolean;
   asker?: string;
 }) {
+  if (job.ask && job.askerFrozen) return null;
   if (job.state === "claimed" && job.holder) {
     return { recipient: job.holder, copy: reviewedCopy.rung1Holder };
   }
-  if (job.state === "review") {
-    const recipient =
-      job.ask && job.askerPresent && !job.askerFrozen ? job.asker : job.lead;
-    return recipient ? { recipient, copy: reviewedCopy.rung1Reviewer } : null;
+  if (job.state === "ready" || job.state === "review") {
+    const recipient = job.ask && job.askerPresent ? job.asker : job.lead;
+    return recipient
+      ? {
+          recipient,
+          copy:
+            job.state === "ready"
+              ? reviewedCopy.rung1Ready
+              : reviewedCopy.rung1Reviewer,
+        }
+      : null;
   }
   return null;
 }

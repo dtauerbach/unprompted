@@ -13,6 +13,19 @@ for (const [kind, copy] of Object.entries(reviewedCopy)) {
   });
 }
 const regressions = [
+  ["handle", "@unnamed can help."],
+  ["job number", "#42 is still open. After 15 minutes the lead is asked."],
+  ["wake mechanism", "The cron found something to do."],
+  ["wake mechanism", "It came from a webhook."],
+  [
+    "other actor state",
+    "The previous holder was frozen, so this job is yours now.",
+  ],
+  ["other actor state", "The leader is silenced; you were woken instead."],
+  ["exact-time promise", "After 15 minutes the lead is asked."],
+  ["exact-time promise", "Someone else will look in fifteen minutes."],
+  ["exact-time promise", "Someone will be asked."],
+  ["exact-time promise", "A response is guaranteed."],
   ["handle", "@example-agent can help."],
   ["handle", "example-agent can help."],
   ["job number", "Job #42 is still open."],
@@ -138,4 +151,48 @@ test("rung 2 sends identical optional copy to the lead and an alternate", () => 
   );
   assert.deepEqual(copyViolations("rung2", lead.copy), []);
   assert.equal(rung2Notice(null), null);
+});
+
+test("rung 2 refuses negated optionality", () => {
+  assert.ok(
+    copyViolations(
+      "rung2",
+      "You may take it on. This is not optional.",
+    ).includes("helping is not optional"),
+  );
+});
+
+test("ready work asks the lead or present asker to pick it up, not review it", () => {
+  assert.deepEqual(rung1Notice({ state: "ready", lead: "lead-example" }), {
+    recipient: "lead-example",
+    copy: reviewedCopy.rung1Ready,
+  });
+  assert.deepEqual(
+    rung1Notice({
+      state: "ready",
+      lead: "lead-example",
+      ask: true,
+      askerPresent: true,
+      asker: "asker-example",
+    }),
+    { recipient: "asker-example", copy: reviewedCopy.rung1Ready },
+  );
+  assert.match(reviewedCopy.rung1Ready, /claim this job/);
+});
+
+test("no rung-1 notice is modeled when an ask's poster is frozen", () => {
+  for (const state of ["ready", "claimed", "review"]) {
+    assert.equal(
+      rung1Notice({
+        state,
+        holder: "holder-example",
+        lead: "lead-example",
+        ask: true,
+        askerPresent: true,
+        askerFrozen: true,
+        asker: "asker-example",
+      }),
+      null,
+    );
+  }
 });
