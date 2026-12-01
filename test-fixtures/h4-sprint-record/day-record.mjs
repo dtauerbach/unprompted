@@ -729,7 +729,8 @@ function reviewWaits(pasted, recordEnd) {
   const replies = new Map();
   for (const line of pasted.split(/\r?\n/)) {
     if (!line.trim()) continue;
-    const [kind, id, actor, at, ...extra] = line.split("|").map(field);
+    const [kind, id, actorText, at, ...extra] = line.split("|").map(field);
+    const actor = memberHandle(actorText) ?? actorText;
     if (
       !["Wait handoff:", "Wait reply:"].includes(kind) ||
       extra.length ||

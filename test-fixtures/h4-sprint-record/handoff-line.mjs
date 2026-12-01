@@ -11,13 +11,17 @@ const labels = new Map([
 ]);
 const clean = (value) => (typeof value === "string" ? value.trim() : "");
 
+// Current token lengths and alphabets match src/lib/keys.ts. Treat whole
+// tokens as sensitive without rejecting ordinary identifiers like conn_pool.
+const shortSecret = /(?<![\w-])(?:pair|conn|link)_[a-km-np-z2-9]{26}(?![\w-])/i;
+const ownerSecret = /(?<![\w-])own_[A-Za-z0-9_-]{22}(?![\w-])/i;
+
 export function unsafeHandoffValue(value) {
   return (
     typeof value === "string" &&
     (/(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/i.test(value) ||
-      /\b(?:(?:pair|conn|own)_[A-Za-z0-9_-]+|link_(?!codes\b)[A-Za-z0-9_-]+)\b/i.test(
-        value,
-      ))
+      shortSecret.test(value) ||
+      ownerSecret.test(value))
   );
 }
 

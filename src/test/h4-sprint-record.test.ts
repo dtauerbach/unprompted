@@ -346,7 +346,7 @@ test("Friction groups use explicit job tags and never guess track from text", ()
 });
 
 test("URL and code-shaped values mark only their fields and are not echoed", () => {
-  const secret = ["pair", "synthetic_example"].join("_");
+  const secret = ["pair", "a".repeat(26)].join("_");
   const url = "https:" + "//example.invalid/private";
   const x = parseHandoffFields(
     `SHA: ${sha} | change: PR #42 | blocker: ${secret} | next actor: ${url}`,
@@ -357,9 +357,12 @@ test("URL and code-shaped values mark only their fields and are not echoed", () 
   assert.ok(!JSON.stringify(x).includes(secret));
   assert.ok(!JSON.stringify(x).includes(url));
   for (const name of ["link", "conn", "own"]) {
-    assert.deepEqual(parseHandoffFields(`blocker: ${name}_synthetic`).unsafe, [
-      "blocker",
-    ]);
+    assert.deepEqual(
+      parseHandoffFields(
+        `blocker: ${name}_${"a".repeat(name === "own" ? 22 : 26)}`,
+      ).unsafe,
+      ["blocker"],
+    );
   }
   const y = sprintDayRecord(
     [line("contribution").replace("docs", url)],
@@ -818,7 +821,7 @@ test("claim is credited regardless of order or leading @", () => {
 
 test("refuses raw URL/code in friction, claim and wait actors without leaking them", () => {
   const unsafe = "https://example.invalid/private-friction";
-  const code = "pair_fixturesample";
+  const code = `pair_${"a".repeat(26)}`;
   const x = sprintDayRecord(
     [
       `Friction: ${unsafe} | Next: builder`,
@@ -835,7 +838,7 @@ test("refuses raw URL/code in friction, claim and wait actors without leaking th
   );
   assert.equal(x.handoffs.length, 1);
   assert.equal(x.ignoredLines, 5);
-  assert.doesNotMatch(JSON.stringify(x), /private-friction|fixturesample/);
+  assert.doesNotMatch(JSON.stringify(x), /private-friction|pair_/);
 });
 
 test("timestamps, not source order, select the latest head and invalid stamps are ignored", () => {
@@ -901,4 +904,51 @@ test("pre-claim release and zero-length lease are not valid observations", () =>
   assert.deepEqual(x.waits, [
     { member: "builder", handoffId: "9", minutes: 50, status: "open" },
   ]);
+});
+
+test("recognizes current code shapes without dropping repository identifiers", () => {
+  const change =
+    "link_allows_connect conn_pool pair_status own_status link_codes";
+  const x = sprintDayRecord(
+    [line("contribution").replace("| docs |", `| ${change} |`)],
+    [merge()],
+  );
+  assert.equal(x.landed[0]?.change, change);
+  const synthetic = `own_${"A".repeat(21)}-`;
+  const rejected = parseHandoffFields(`change: (${synthetic})`);
+  assert.deepEqual(rejected.unsafe, ["change"]);
+  assert.doesNotMatch(JSON.stringify(rejected), /own_/);
+});
+
+test("wait replies normalize a leading @ before matching and reporting the actor", () => {
+  const x = sprintDayRecord([], [], {
+    waitLines: [
+      "Wait handoff: | 41 | @builder | 2026-01-01T14:00:00Z",
+      "Wait reply: | 41 | builder | 2026-01-01T14:36:00Z",
+      "Wait handoff: | 42 | reviewer | 2026-01-01T14:01:00Z",
+      "Wait reply: | 42 | @reviewer | 2026-01-01T14:35:00Z",
+    ].join("\n"),
+    recordEnd: "2026-01-01T15:00:00Z",
+  });
+  assert.deepEqual(x.waits, [
+    { member: "builder", handoffId: "41", minutes: 36, status: "answered" },
+    { member: "reviewer", handoffId: "42", minutes: 34, status: "answered" },
+  ]);
+});
+
+test("tagged handoffs reject a by field that is not a valid member handle", () => {
+  const x = sprintDayRecord([tagged("room", 42, "invalid member")], [merge()]);
+  assert.deepEqual(x.landed, []);
+  assert.deepEqual(x.handoffs, []);
+  assert.equal(x.ignoredLines, 1);
+});
+
+test("an exact-head merged receipt with a malformed merge hash is not landed", () => {
+  const x = sprintDayRecord(
+    [line("contribution")],
+    [merge({ mergeSha: "z".repeat(40) })],
+  );
+  assert.deepEqual(x.landed, []);
+  assert.equal(x.handoffs[0]?.status, "awaiting verified merge");
+  assert.deepEqual(x.mergedWithoutGate, []);
 });
