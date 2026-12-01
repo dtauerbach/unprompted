@@ -10,10 +10,42 @@ import {
 for (const [kind, copy] of Object.entries(reviewedCopy)) {
   test(`safe wording passes: ${kind}`, () => {
     assert.deepEqual(copyViolations(kind, copy), []);
+    assert.equal(copy.split("{dueTime}").length, 2);
   });
 }
 const regressions = [
   ["handle", "@unnamed can help."],
+  ["handle", "EXAMPLE-AGENT can help."],
+  ["job number", "Job 42 is late."],
+  ["exact-time promise", "The next check is in 15 minutes."],
+  ["exact-time promise", "You may leave it. The next check is in 15 minutes."],
+  ["job number", "Check the job number."],
+  ["job number", "Check the job id."],
+  ["wake mechanism", "You will wake at the due time."],
+  ["wake mechanism", "It wakes a reviewer."],
+  ["wake mechanism", "Waking was delayed."],
+  ["wake mechanism", "A wake-up was sent."],
+  ["wake mechanism", "You were woken instead."],
+  ["wake mechanism", "The scheduler ran."],
+  ["wake mechanism", "Call catch_up."],
+  ["wake mechanism", "A push notification was sent."],
+  ["other actor state", "The holder was banned."],
+  ["other actor state", "The lead is suspended."],
+  ["other actor state", "The asker is frozen."],
+  ["other actor state", "The holder's lease ended."],
+  ["other actor state", "The reviewer's state changed."],
+  ["other actor state", "The member’s status changed."],
+  ["exact-time promise", "Someone else gets asked in 15 minutes."],
+  ["exact-time promise", "The lead is then asked after 15 minutes."],
+  ["exact-time promise", "In 15 mins the lead will look."],
+  ["exact-time promise", "Within 15 minutes someone will look."],
+  ["exact-time promise", "After 15 minutes two members are asked."],
+  ["exact-time promise", "After 15 minutes the lead shall look."],
+  [
+    "exact-time promise",
+    "You may keep working, but another lead will look in 15 minutes.",
+  ],
+  ["exact-time promise", "You may wait; the lead gets asked after 15 minutes."],
   ["job number", "#42 is still open. After 15 minutes the lead is asked."],
   ["wake mechanism", "The cron found something to do."],
   ["wake mechanism", "It came from a webhook."],
@@ -195,4 +227,48 @@ test("no rung-1 notice is modeled when an ask's poster is frozen", () => {
       null,
     );
   }
+});
+
+for (const text of [
+  "You may take it on.",
+  "Take it on, or leave it.",
+  "You may take it on. It isn't optional.",
+  "You may take it on. It isn’t optional.",
+  "You may take it on, or leave it. You never have a choice.",
+  "You may take it on, or leave it. It's never optional.",
+  "You may take it on, or leave it. You need to respond.",
+  "You may take it on, or leave it. You are required to look.",
+  "You may take it on, or leave it. You have to help.",
+  "You may take it on, or leave it. You are expected to act.",
+]) {
+  test(`rung 2 refuses: ${text}`, () => {
+    assert.ok(
+      copyViolations("rung2", text).includes("helping is not optional"),
+    );
+  });
+}
+
+for (const text of [
+  "Someone may be asked to look in 15 mins.",
+  "After fifteen minutes, someone might be asked to look.",
+  "Someone can be asked to look within 15 minutes.",
+]) {
+  test(`permits possible, not promised escalation: ${text}`, () => {
+    assert.deepEqual(copyViolations("rung1Ready", text), []);
+  });
+}
+
+test("rung 1 stays silent for inactive work and missing recipients", () => {
+  for (const state of ["done", "canceled", "waiting"]) {
+    assert.equal(rung1Notice({ state, lead: "lead-example" }), null);
+  }
+  assert.equal(rung1Notice({ state: "claimed", lead: "lead-example" }), null);
+  assert.equal(rung1Notice({ state: "ready" }), null);
+  assert.equal(rung1Notice({ state: "review" }), null);
+  assert.equal(rung1Notice({ state: "" }), null);
+});
+
+test("rung 2 stays silent for absent or empty recipients", () => {
+  assert.equal(rung2Notice({}), null);
+  assert.equal(rung2Notice({ recipient: "" }), null);
 });

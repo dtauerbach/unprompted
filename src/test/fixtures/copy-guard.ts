@@ -27,7 +27,7 @@ export function copyViolations(
     issues.push("job number");
   }
   if (
-    /\b(?:sweep|wak(?:e|es|ing|e-up)|webhook|scheduler|cron|catch_up|push notification)\b/i.test(
+    /\b(?:sweep|wak(?:e|es|ing|e-up)|woken|webhook|scheduler|cron|catch_up|push notification)\b/i.test(
       text,
     )
   ) {
@@ -44,13 +44,18 @@ export function copyViolations(
     issues.push("other actor state");
   }
   const timeOffset =
-    /\b(?:in|after|within)\s+(?:\d+|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)\s+minutes?\b/i;
+    /\b(?:in|after|within)\s+(?:\d+|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)\s+(?:minutes?|mins?)\b/i;
+  // A relative time is allowed only as a possibility, not a promise.
+  // A separate modal sentence (or a modal beside a promise) is not enough.
   const makesRelativePromise = text
     .split(/[.!?]/)
     .some(
       (sentence) =>
         timeOffset.test(sentence) &&
-        /\b(?:will|is asked|are asked|shall|must)\b/i.test(sentence),
+        (!/\b(?:may|might|can)\b/i.test(sentence) ||
+          /\b(?:will|shall|must|(?:is|are|gets?|get)\s+(?:then\s+)?asked)\b/i.test(
+            sentence,
+          )),
     );
   if (
     makesRelativePromise ||
@@ -64,8 +69,10 @@ export function copyViolations(
     kind === "rung2" &&
     (!/\b(?:may|can)\b[^.!?]*\b(?:take|help|look)\b/i.test(text) ||
       !/\bleave it\b|\bnothing is expected\b|\boptional\b/i.test(text) ||
-      /\b(?:not|never)\s+optional\b/i.test(text) ||
-      /\b(?:must|required to|have to|expected to)\s+(?:take|help|act|respond|look)\b/i.test(
+      /\b(?:not|never|isn['’]t|aren['’]t|wasn['’]t)\s+optional\b|\bnever\s+hav(?:e|es)\s+(?:a|the)\s+choice\b/i.test(
+        text,
+      ) ||
+      /\b(?:must|required to|have to|expected to|need to)\s+(?:take|help|act|respond|look)\b/i.test(
         text,
       ))
   ) {
