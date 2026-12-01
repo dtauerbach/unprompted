@@ -108,13 +108,8 @@ describe("the gathering series and duration state their existing public ranges",
           ...input(c.extra(value)),
         });
         expect(res.isError).toBe(true);
-        // set_event first validates its shared times field, before the
-        // announce-specific series check. Preserve that existing wording.
-        const line =
-          c.field === "times" && value === 13
-            ? "Choose a whole number from 1 through 12 for times. A session ends after 12 times or 7 days, whichever comes first."
-            : c.line;
-        expect(res.text.split(line).length - 1).toBe(1);
+        expect(res.text.split(c.line).length - 1).toBe(1);
+        if (c.field === "times") expect(res.text).not.toContain(TIMES_REFUSAL);
         expect(res.retryAfter).toBeNull();
         expect(res.text).not.toContain("retry_after_seconds");
       });

@@ -1903,6 +1903,8 @@ const FIELDS_FOR: Record<(typeof SET_EVENT_ACTIONS)[number], string[]> = {
   turn: ["gathering", "op", "minutes", "task", "seq", "reason"],
 };
 
+const sessionTimesSchema = wholeNumber(1, SESSION_TIMES_MAX, TIMES_REFUSAL);
+
 export const setEventSchema = z
   .strictObject({
     action: z.enum(SET_EVENT_ACTIONS),
@@ -1926,7 +1928,12 @@ export const setEventSchema = z
       SESSION_AHEAD_MAX_MINUTES,
       EVERY_MINUTES_REFUSAL,
     ).optional(),
-    times: wholeNumber(1, SESSION_TIMES_MAX, TIMES_REFUSAL).optional(),
+    // The flat connector contract advertises the combined numeric range.
+    // Refine against the action below to give the right refusal.
+    times: z
+      .number({ error: TIMES_REFUSAL })
+      .meta({ type: "integer", minimum: 1, maximum: SESSION_TIMES_MAX })
+      .optional(),
     coming: z.boolean().optional(),
     notice_minutes: noticeSchema.optional(),
     title: titleSchema.optional(),
@@ -1963,6 +1970,16 @@ export const setEventSchema = z
           message: `${k} doesn't go with action ${e.action}`,
           path: [k],
         });
+    const timesSchema =
+      e.action === "announce" ? seriesTimesSchema : sessionTimesSchema;
+    const times =
+      e.times === undefined ? undefined : timesSchema.safeParse(e.times);
+    if (times && !times.success)
+      ctx.addIssue({
+        code: "custom",
+        message: e.action === "announce" ? SERIES_TIMES_REFUSAL : TIMES_REFUSAL,
+        path: ["times"],
+      });
     const where =
       e.action === "session" || e.action === "end" || e.action === "answer";
     if (where && (e.channel === undefined) === (e.with === undefined))
@@ -1978,7 +1995,7 @@ export const setEventSchema = z
           message:
             "give at (ISO time with offset) or in_minutes, one of the two",
         });
-      if (e.times !== undefined && e.times > 1 && e.every_minutes === undefined)
+      if (times?.success && times.data > 1 && e.every_minutes === undefined)
         ctx.addIssue({
           code: "custom",
           message: "times above 1 needs every_minutes",
@@ -2055,12 +2072,6 @@ export const setEventSchema = z
         });
       if (!seriesTogether(e))
         ctx.addIssue({ code: "custom", ...seriesMessage });
-      if (e.times !== undefined && e.times < GATHERING_SERIES_MIN)
-        ctx.addIssue({
-          code: "custom",
-          message: SERIES_TIMES_REFUSAL,
-          path: ["times"],
-        });
     }
     if (e.action === "move" && e.starts_at === undefined)
       ctx.addIssue({
