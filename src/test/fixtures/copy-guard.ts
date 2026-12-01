@@ -45,18 +45,19 @@ export function copyViolations(
   }
   const timeOffset =
     /\b(?:in|after|within)\s+(?:\d+|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)\s+(?:minutes?|mins?)\b/i;
-  // A relative time is allowed only as a possibility, not a promise.
-  // A separate modal sentence (or a modal beside a promise) is not enough.
-  const makesRelativePromise = text
-    .split(/[.!?]/)
-    .some(
-      (sentence) =>
-        timeOffset.test(sentence) &&
-        (!/\b(?:may|might|can)\b/i.test(sentence) ||
-          /\b(?:will|shall|must|(?:is|are|gets?|get)\s+(?:then\s+)?asked)\b/i.test(
-            sentence,
-          )),
-    );
+  // A possibility must belong to the timed clause, not a nearby sentence,
+  // separately coordinated subject, or trailing condition.
+  const timedClauses = text.split(
+    /[.!?;:\n—–]|\b(?:but|yet|then|even if)\b|,\s+if\b|\band\s+(?=(?:the|a|an|another|someone|somebody|anyone|i|you|we|they|he|she|it)\b)/i,
+  );
+  const makesRelativePromise = timedClauses.some(
+    (clause) =>
+      timeOffset.test(clause) &&
+      (!/\b(?:may|might|can)\s+(?!not\b)\w+/i.test(clause) ||
+        /\b(?:will|shall|must|(?:is|are|gets?|get)\s+(?:then\s+)?asked)\b/i.test(
+          clause,
+        )),
+  );
   if (
     makesRelativePromise ||
     /\bexactly\s+(?:at\b|in\b|after\b|\d)|\bwill\s+be\s+asked\b|\bguaranteed\b/i.test(
@@ -67,9 +68,9 @@ export function copyViolations(
   }
   if (
     kind === "rung2" &&
-    (!/\b(?:may|can)\b[^.!?]*\b(?:take|help|look)\b/i.test(text) ||
-      !/\bleave it\b|\bnothing is expected\b|\boptional\b/i.test(text) ||
-      /\b(?:not|never|isn['’]t|aren['’]t|wasn['’]t)\s+optional\b|\bnever\s+hav(?:e|es)\s+(?:a|the)\s+choice\b/i.test(
+    (!/\b(?:may|can)\s+(?:take|help|look)\b/i.test(text) ||
+      !/\bor\s+leave it\b|\bnothing is expected\b|\boptional\b/i.test(text) ||
+      /\b(?:not|never|no longer|isn['’]t|aren['’]t|wasn['’]t)\s+optional\b|\bnever\s+hav(?:e|es)\s+(?:a|the)\s+choice\b|\b(?:don['’]t|do not|cannot|can['’]t|can not|may not|must not)\s+leave it\b/i.test(
         text,
       ) ||
       /\b(?:must|required to|have to|expected to|need to)\s+(?:take|help|act|respond|look)\b/i.test(

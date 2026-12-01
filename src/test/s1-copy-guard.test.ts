@@ -272,3 +272,61 @@ test("rung 2 stays silent for absent or empty recipients", () => {
   assert.equal(rung2Notice({}), null);
   assert.equal(rung2Notice({ recipient: "" }), null);
 });
+
+for (const copy of [
+  "You may wait; the lead takes over after 15 minutes.",
+  "You may wait; the lead looks after 15 minutes.",
+  "You may keep working, but the lead checks after 15 minutes.",
+  "You may keep working and the lead calls after 15 minutes.",
+  "You may wait and then the lead looks after 15 minutes.",
+  "You may wait, the lead shall check after 15 minutes.",
+  "You may wait, the lead must check after 15 minutes.",
+  "You may wait, the lead is asked after 15 minutes.",
+  "You may wait, two members are asked after 15 minutes.",
+  "After 15 minutes the lead shall check, if you may wait.",
+  "After 15 minutes the lead must check even if you may wait.",
+  "After 15 minutes the lead is asked even if you may wait.",
+  "After 15 minutes two members are asked even if you may wait.",
+  "If you may wait, then after 15 minutes the lead looks.",
+]) {
+  test(`refuses a separate timed promise: ${copy}`, () => {
+    assert.ok(
+      copyViolations("rung1Holder", copy).includes("exact-time promise"),
+    );
+  });
+}
+
+test("may cannot excuse an unrelated promise or replace the offer", () => {
+  for (const copy of [
+    "You can't look away. Don't leave it.",
+    "You may take it on. Don't leave it.",
+    "You may take it on. You cannot leave it.",
+    "You may take it on. It is no longer optional.",
+    "You may take it on, or leave it. It is no longer optional.",
+    "You can't help. It is optional.",
+    "You can’t help. It is optional.",
+    "You can not help. It is optional.",
+    "You may not take it on. It is optional.",
+    "You may take it on. You may not leave it.",
+  ]) {
+    assert.ok(
+      copyViolations("rung2", copy).includes("helping is not optional"),
+      copy,
+    );
+  }
+  for (const copy of [
+    "You may take it on. It is optional.",
+    "You can help, or leave it.",
+    "You may take it on, or leave it if you can't help.",
+  ]) {
+    assert.deepEqual(copyViolations("rung2", copy), []);
+  }
+});
+
+test("banned is disallowed independently of holder-status wording", () => {
+  assert.ok(
+    copyViolations("rung1Holder", "The lead was banned.").includes(
+      "other actor state",
+    ),
+  );
+});
