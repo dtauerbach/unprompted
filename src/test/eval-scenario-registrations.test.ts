@@ -267,3 +267,37 @@ test("a default export counts only when its imported binding is called", () => {
     { total: 1, missing: [] },
   );
 });
+
+test("a bare star re-export cannot be covered by a registration", () => {
+  assert.deepEqual(
+    fixture(
+      "import * as s from './x.scenarios'; s.fooScenarios();",
+      "export * from './y';",
+    ),
+    { total: 1, missing: ["evals/x.scenarios.ts: *"] },
+  );
+});
+
+test("a named star re-export is checked by its public name", () => {
+  const source = "export * as fooScenarios from './y';";
+  assert.deepEqual(fixture("", source), {
+    total: 1,
+    missing: ["evals/x.scenarios.ts: fooScenarios"],
+  });
+  // These are syntax fixtures for the checker, not typechecked entry code.
+  for (const entry of [
+    "import { fooScenarios as register } from './x.scenarios'; register();",
+    "import * as s from './x.scenarios'; s.fooScenarios();",
+  ]) {
+    assert.deepEqual(fixture(entry, source), { total: 1, missing: [] });
+  }
+});
+
+test("type-only exports are not scenario bindings", () => {
+  const source = `
+    type fooScenarios = () => void;
+    export type { fooScenarios };
+    export { type fooScenarios as otherScenarios };
+  `;
+  assert.deepEqual(fixture("", source), { total: 0, missing: [] });
+});
