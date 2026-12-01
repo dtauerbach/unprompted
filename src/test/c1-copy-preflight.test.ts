@@ -1,28 +1,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { test } from "vitest";
 
-const { newcomerDecision } = await import(
-  pathToFileURL(
-    resolve(
-      process.env.C1_PREFLIGHT_FILE ??
-        "src/test/fixtures/c1-newcomer-decision.ts",
-    ),
-  ).href
-);
+import { newcomerDecision } from "./fixtures/c1-newcomer-decision";
+
 const lock = JSON.parse(
   readFileSync(process.env.C1_COPY_SEEDS ?? "src/lib/copy-seeds.json", "utf8"),
 );
 const key = Object.keys(lock)[0];
+assert.ok(key);
 const fresh = "fixture.new-piece";
 const base = {
   boardRead: true,
   boardMoves: "available",
   githubRead: true,
   forkPr: "available",
-};
+} satisfies Parameters<typeof newcomerDecision>[0];
 test("checks touched piece keys against the actual seed lock", () => {
   const answer = newcomerDecision({
     ...base,

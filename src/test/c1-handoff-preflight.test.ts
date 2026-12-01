@@ -1,26 +1,18 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
-import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { test } from "vitest";
+import { parseHandoffFields } from "../../test-fixtures/h4-sprint-record/handoff-line.mjs";
+import { newcomerDecisionWithHandoff } from "./fixtures/c1-newcomer-decision";
 
-const load = (file) => import(pathToFileURL(resolve(file)).href);
-const { newcomerDecisionWithHandoff } = await load(
-  process.env.C1_PREFLIGHT_FILE ?? "src/test/fixtures/c1-newcomer-decision.ts",
-);
-const { parseHandoffFields } = await load(
-  process.env.C1_HANDOFF_PARSER ??
-    "test-fixtures/h4-sprint-record/handoff-line.mjs",
-);
 const snapshot = {
   boardRead: true,
   boardMoves: "listed",
   githubRead: true,
   roomMemberHandles: ["lead"],
   forkPr: "available",
-};
+} satisfies Parameters<typeof newcomerDecisionWithHandoff>[0];
 
 test("preflight ends with all four canonical labels and names blank fields none", () => {
-  let seen;
+  let seen: string | undefined;
   const outcome = newcomerDecisionWithHandoff(
     snapshot,
     { change: "docs" },

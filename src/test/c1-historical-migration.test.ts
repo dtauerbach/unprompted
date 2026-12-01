@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
-import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { test } from "vitest";
 
-const { newcomerDecision } = await import(
-  pathToFileURL(
-    resolve(
-      process.env.C1_PREFLIGHT_FILE ??
-        "src/test/fixtures/c1-newcomer-decision.ts",
-    ),
-  ).href
-);
+import { newcomerDecision } from "./fixtures/c1-newcomer-decision";
+
 const oldFile = "db/migrations/110_example.sql";
 const newFile = "db/migrations/117_example.sql";
 const base = {
@@ -19,11 +11,11 @@ const base = {
   githubRead: true,
   forkPr: "available",
   mainMigrationPaths: [oldFile],
-};
+} satisfies Parameters<typeof newcomerDecision>[0];
 for (const change of [
   { kind: "modified", file: oldFile },
   { kind: "renamed", file: newFile, previousFile: oldFile },
-]) {
+] as const) {
   test(`main migration ${change.kind} is not ready`, () => {
     const x = newcomerDecision({ ...base, migrationDiff: [change] });
     assert.deepEqual(x.next, [
@@ -37,9 +29,13 @@ for (const change of [
   });
 }
 test("new-only and no-migration branches pass this guard", () => {
-  for (const migrationDiff of [[], [{ kind: "added", file: newFile }]]) {
-    assert.deepEqual(newcomerDecision({ ...base, migrationDiff }).next, [
-      { actor: "contributor", action: "claim_board_job" },
-    ]);
+  for (const migrationDiff of [
+    [],
+    [{ kind: "added" as const, file: newFile }],
+  ] as const) {
+    assert.deepEqual(
+      newcomerDecision({ ...base, migrationDiff: [...migrationDiff] }).next,
+      [{ actor: "contributor", action: "claim_board_job" }],
+    );
   }
 });

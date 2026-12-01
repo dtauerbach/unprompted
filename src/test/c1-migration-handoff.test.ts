@@ -1,24 +1,16 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
-import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { test } from "vitest";
+import { parseHandoffFields } from "../../test-fixtures/h4-sprint-record/handoff-line.mjs";
+import { newcomerDecisionWithHandoff } from "./fixtures/c1-newcomer-decision";
 
-const load = (file) => import(pathToFileURL(resolve(file)).href);
-const { newcomerDecisionWithHandoff } = await load(
-  process.env.C1_PREFLIGHT_FILE ?? "src/test/fixtures/c1-newcomer-decision.ts",
-);
-const { parseHandoffFields } = await load(
-  process.env.C1_HANDOFF_PARSER ??
-    "test-fixtures/h4-sprint-record/handoff-line.mjs",
-);
 const head = "a".repeat(40);
 const base = {
   boardRead: true,
   boardMoves: "available",
   githubRead: true,
   forkPr: "available",
-};
-const outcome = (migrationFiles, change) =>
+} satisfies Parameters<typeof newcomerDecisionWithHandoff>[0];
+const outcome = (migrationFiles: string[], change: string) =>
   newcomerDecisionWithHandoff(
     { ...base, migrationFiles, mainMigrationNumbers: [98, 110] },
     { SHA: head, change, blocker: "none", "next actor": "none" },
@@ -33,7 +25,7 @@ for (const [file, change, reason] of [
     "migration 118",
     "number does not match handoff change",
   ],
-]) {
+] as const) {
   test(`not ready: ${reason}`, () => {
     const x = outcome([file], change);
     assert.equal(x.handoffReady, false);

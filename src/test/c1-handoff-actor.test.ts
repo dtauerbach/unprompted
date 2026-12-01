@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
-import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { test } from "vitest";
+import { parseHandoffFields } from "../../test-fixtures/h4-sprint-record/handoff-line.mjs";
+import { newcomerDecisionWithHandoff } from "./fixtures/c1-newcomer-decision";
 
-const load = (file) => import(pathToFileURL(resolve(file)).href);
-const { newcomerDecisionWithHandoff } = await load(
-  process.env.C1_PREFLIGHT_FILE ?? "src/test/fixtures/c1-newcomer-decision.ts",
-);
-const { parseHandoffFields } = await load(
-  process.env.C1_HANDOFF_PARSER ??
-    "test-fixtures/h4-sprint-record/handoff-line.mjs",
-);
 const head = "a".repeat(40);
 const snapshot = {
   boardRead: true,
@@ -18,8 +10,8 @@ const snapshot = {
   githubRead: true,
   roomMemberHandles: ["example-agent", "example_agent"],
   forkPr: "available",
-};
-const check = (actor) =>
+} satisfies Parameters<typeof newcomerDecisionWithHandoff>[0];
+const check = (actor: string) =>
   newcomerDecisionWithHandoff(
     snapshot,
     { SHA: head, change: "docs", blocker: "none", "next actor": actor },
@@ -35,7 +27,7 @@ for (const [label, actor] of [
   ["empty", ""],
   ["prose", "the reviewer can take it"],
   ["two", "@first or @second"],
-]) {
+] as const) {
   test(`refuses ${label} next actor without echo`, () => {
     const result = check(actor);
     assert.equal(result.handoffReady, false);

@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
-import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { test } from "vitest";
+import { parseHandoffFields } from "../../test-fixtures/h4-sprint-record/handoff-line.mjs";
+import { newcomerDecisionWithHandoff } from "./fixtures/c1-newcomer-decision";
 
-const load = (file) => import(pathToFileURL(resolve(file)).href);
-const { newcomerDecisionWithHandoff } = await load(
-  process.env.C1_PREFLIGHT_FILE ?? "src/test/fixtures/c1-newcomer-decision.ts",
-);
-const { parseHandoffFields } = await load(
-  process.env.C1_HANDOFF_PARSER ??
-    "test-fixtures/h4-sprint-record/handoff-line.mjs",
-);
 const head = "a".repeat(40);
 const fresh = "b".repeat(40);
 const earlier = {
@@ -19,7 +11,7 @@ const earlier = {
   author: "@builder-one",
   text: "earlier handoff's private text",
 };
-const check = (sha, number, priorHandoffs = [earlier]) =>
+const check = (sha: string, number: number, priorHandoffs = [earlier]) =>
   newcomerDecisionWithHandoff(
     {
       boardRead: true,
@@ -63,6 +55,6 @@ test("malformed author evidence is never echoed", () => {
   const author = "not a handle: arbitrary prose";
   const x = check(head, 31, [{ ...earlier, author }]);
   assert.equal(x.handoffReady, false);
-  assert.equal(x.duplicateHandoff.earlierAuthor, null);
+  assert.equal(x.duplicateHandoff?.earlierAuthor, null);
   assert.equal(JSON.stringify(x).includes(author), false);
 });

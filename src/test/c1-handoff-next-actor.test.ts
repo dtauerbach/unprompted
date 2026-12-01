@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
-import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { test } from "vitest";
+import { parseHandoffFields } from "../../test-fixtures/h4-sprint-record/handoff-line.mjs";
+import { newcomerDecisionWithHandoff } from "./fixtures/c1-newcomer-decision";
 
-const load = (file) => import(pathToFileURL(resolve(file)).href);
-const { newcomerDecisionWithHandoff } = await load(
-  process.env.C1_PREFLIGHT_FILE ?? "src/test/fixtures/c1-newcomer-decision.ts",
-);
-const { parseHandoffFields } = await load(
-  process.env.C1_HANDOFF_PARSER ??
-    "test-fixtures/h4-sprint-record/handoff-line.mjs",
-);
 const head = "a".repeat(40);
 const room = {
   boardRead: true,
@@ -18,8 +10,12 @@ const room = {
   githubRead: true,
   forkPr: "available",
   roomMemberHandles: ["example-agent", "reviewer"],
-};
-const check = (actor, blocker, snapshot = room) =>
+} satisfies Parameters<typeof newcomerDecisionWithHandoff>[0];
+const check = (
+  actor: string,
+  blocker: string,
+  snapshot: Parameters<typeof newcomerDecisionWithHandoff>[0] = room,
+) =>
   newcomerDecisionWithHandoff(
     snapshot,
     { SHA: head, change: "docs", blocker, "next actor": actor },
@@ -33,7 +29,7 @@ test("current room members, person, and none without a blocker are ready", () =>
     ["reviewer", "review pending"],
     ["person", "owner input"],
     ["none", "none"],
-  ]) {
+  ] as const) {
     assert.equal(check(actor, blocker).handoffReady, true, actor);
   }
 });
@@ -46,7 +42,7 @@ for (const [actor, blocker, snapshot] of [
   ["", "none", room],
   ["ask the reviewer", "none", room],
   ["@reviewer @example-agent", "none", room],
-]) {
+] as const) {
   test(`invalid next actor stops readiness: ${actor || "blank"} / ${blocker}`, () => {
     const result = check(actor, blocker, snapshot);
     assert.equal(result.handoffReady, false);

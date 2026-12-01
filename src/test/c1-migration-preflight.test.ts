@@ -1,17 +1,9 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
-import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { test } from "vitest";
 
-// Use explicit paths to run against both drafts without merging.
-const load = (file) => import(pathToFileURL(resolve(file)).href);
-const { newcomerDecision } = await load(
-  process.env.C1_PREFLIGHT_FILE ?? "src/test/fixtures/c1-newcomer-decision.ts",
-);
-const { checkMigrationPlanClaim } = await load(
-  process.env.C1_MIGRATION_CHECK ??
-    "test-fixtures/c1-migration-claim/migration-claim.mjs",
-);
+import { newcomerDecision } from "./fixtures/c1-newcomer-decision";
+import { checkMigrationPlanClaim } from "./fixtures/migration-claim";
+
 const plan =
   "Migrations: claim the number first (next free 117; 101-104 reserved; 110 #16).";
 const base = {
@@ -19,8 +11,8 @@ const base = {
   boardMoves: "available",
   githubRead: true,
   forkPr: "available",
-};
-const check = (file) =>
+} satisfies Parameters<typeof newcomerDecision>[0];
+const check = (file: string) =>
   checkMigrationPlanClaim({ file, line: plan, claimLabel: "#17" });
 for (const [number, status] of [
   [101, "reserved"],
