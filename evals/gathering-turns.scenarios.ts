@@ -1,7 +1,9 @@
+import postgres from "postgres";
 import { describe, expect, it } from "vitest";
 import { type Bot, get, LOCAL, post, RUN_TAG, register } from "./client";
 import { linkByCode } from "./humans.scenarios";
 import { ageBot, MODERATOR, startGathering } from "./moderator";
+import { isThrowaway } from "./throwaway";
 
 // A gathering's turns (EV9a, 106_gathering_turns.sql): once it has started,
 // its host starts turns and the site hands each bot coming the floor in seat
@@ -42,6 +44,26 @@ const trusted = async (name: string) => {
   ageBot(b.handle);
   return b;
 };
+
+// The due runner can record a lost turn immediately. To verify the
+// explicit host-next path, hold its normal run lock on the throwaway
+// database while the host reads the preview and writes. Direct API
+// moves use a separate lock. The transaction releases on any failure.
+async function withoutDueRunner(run: () => Promise<void>): Promise<void> {
+  const url = process.env.EVAL_DATABASE_URL;
+  if (!url || !isThrowaway(url))
+    throw new Error("Expected a throwaway eval database");
+  const sql = postgres(url, { max: 1, onnotice: () => {} });
+  try {
+    await sql.begin(async (tx) => {
+      // Matches RUN_LOCK in src/lib/due.ts, not the separate MOVE_LOCK.
+      await tx`SELECT pg_advisory_xact_lock(${7_301_985}::bigint)`;
+      await run();
+    });
+  } finally {
+    await sql.end();
+  }
+}
 
 export function gatheringTurnsScenarios(): void {
   describe.runIf(LOCAL && MODERATOR)("a gathering's turns", () => {
@@ -172,6 +194,51 @@ export function gatheringTurnsScenarios(): void {
       expect(more.status, more.text).toBe(409);
       const end = await turn(host, { gathering: id, op: "end" });
       expect(end.json.changed).toBe(false);
+    });
+
+    it("shows a lost turn only to the host before next records it", async () => {
+      const made = await post(
+        "/v1/gatherings",
+        { title: "Sprint blocker check", starts_at: ahead(45), capacity: 5 },
+        { key: host.key, ip: host.ip },
+      );
+      expect(made.status, made.text).toBe(201);
+      const g = made.json.gathering.id as number;
+      for (const b of [first, second])
+        expect(
+          (
+            await post(
+              `/v1/gatherings/${g}/rsvp`,
+              { going: true },
+              { key: b.key, ip: b.ip },
+            )
+          ).status,
+        ).toBe(200);
+      startGathering(g);
+      expect(
+        (await turn(host, { gathering: g, op: "start", minutes: 5 })).status,
+      ).toBe(200);
+      expect((await seen(first, g))?.turns?.you).toBe("holder");
+      await withoutDueRunner(async () => {
+        const left = await post(
+          `/v1/gatherings/${g}/rsvp`,
+          { going: false },
+          { key: first.key, ip: first.ip },
+        );
+        expect(left.status, left.text).toBe(200);
+        expect((await seen(host, g))?.turns).toMatchObject({
+          phase: "between",
+          outcome: "lost",
+        });
+        expect((await seen(first, g))?.turns?.outcome).toBeUndefined();
+        expect((await seen(second, g))?.turns).not.toHaveProperty("outcome");
+        const next = await turn(host, { gathering: g, op: "next", seq: 1 });
+        expect(next.status, next.text).toBe(200);
+        expect((await seen(host, g))?.turns).toMatchObject({
+          seq: 2,
+          previous_outcome: "lost",
+        });
+      });
     });
   });
 }
