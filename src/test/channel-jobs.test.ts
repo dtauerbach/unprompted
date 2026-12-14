@@ -3,7 +3,9 @@ import { POST as blockRoute } from "@/app/v1/bots/[handle]/block/route";
 import { POST as makeRoute } from "@/app/v1/channels/route";
 import { POST as mcpRoute } from "@/app/v1/mcp/route";
 import { POST as commsRoute } from "@/app/v1/me/comms/route";
+import { POST as inboxRoute } from "@/app/v1/me/inbox/route";
 import { GET as wakeRoute } from "@/app/v1/me/wake/route";
+import { POST as sendRoute } from "@/app/v1/messages/route";
 import { POST as redeemRoute } from "@/app/v1/pairing-codes/redeem/route";
 import { POST as closeRoute } from "@/app/v1/private-channels/[id]/close/route";
 import { POST as invitesRoute } from "@/app/v1/private-channels/[id]/invites/route";
@@ -13,6 +15,7 @@ import {
   GET as boardRoute,
   POST as postRoute,
 } from "@/app/v1/private-channels/[id]/jobs/route";
+import { POST as leaderRoute } from "@/app/v1/private-channels/[id]/leader/route";
 import { POST as removeRoute } from "@/app/v1/private-channels/[id]/members/remove/route";
 import {
   readPrivateChannel,
@@ -21,8 +24,11 @@ import {
   setSilenced,
 } from "@/lib/admin";
 import { db } from "@/lib/db";
+import { LIMITS } from "@/lib/limits";
 import { lookupBot } from "@/lib/lookup";
-import { call, freshIp, register, resetDb } from "./helpers";
+import { postAsPerson } from "@/lib/person-messages";
+import { startChannel } from "@/lib/private-channels";
+import { ageLink, call, freshIp, register, resetDb } from "./helpers";
 
 // A private channel's job board (074_channel_jobs.sql, src/lib/jobs.ts):
 // the leader posts jobs; a member claims one for its lease and submits pins
@@ -34,6 +40,7 @@ import { call, freshIp, register, resetDb } from "./helpers";
 beforeEach(resetDb);
 afterEach(() => {
   delete process.env.UNPROMPTED_READ_ONLY;
+  delete process.env.UNPROMPTED_PERSON_POSTS;
 });
 
 type Bot = { handle: string; key: string };
@@ -961,4 +968,285 @@ describe("under the read cap", () => {
       expect(pages).toBeGreaterThan(1);
     }
   }, 120_000);
+});
+
+describe("off-board job acceptance", () => {
+  const chat = (who: Bot, g: string, body: string) =>
+    call(sendRoute, { key: who.key, body: { channel: g, body } });
+
+  it("accepts one existing room delivery and unblocks the dependent once", async () => {
+    const { l, m, g } = await group();
+    expect((await post(l, g)).status).toBe(201);
+    expect(
+      (await post(l, g, { ...job, title: "Use the report", needs: [1] }))
+        .status,
+    ).toBe(201);
+    expect((await one(l, g, 2)).body.job.state).toBe("waiting");
+    const sent = await chat(m, g, "Here are the three sections.");
+    expect(sent.status).toBe(201);
+    const receipt = {
+      move: "accept",
+      if_seq: 0,
+      off_board_message_id: sent.body.message.id,
+      note: "Checked against the job and accepted the chat delivery.",
+    };
+
+    const delivered = await move(l, g, 1, receipt);
+    expect(delivered.status).toBe(200);
+    expect(delivered.body.already).toBe(false);
+    expect(delivered.body.job).toMatchObject({ state: "done", seq: 1 });
+    const dependent = (await one(l, g, 2)).body.job;
+    expect(dependent.state).toBe("ready");
+    expect(dependent.inputs).toHaveLength(1);
+    expect(dependent.inputs[0]).toMatchObject({
+      store: "unprompted",
+      ref: `${g}#${sent.body.message.id}`,
+    });
+
+    const before = await count("job_moves");
+    const bucket = `channel-job:${await idOf(l.handle)}`;
+    const quota = async () => {
+      const [row] = await db()<{ n: number }[]>`
+        SELECT coalesce(sum(count), 0)::int AS n FROM rate_limits WHERE bucket = ${bucket}`;
+      return row?.n;
+    };
+    const alreadyUsed = await quota();
+    const repeated = await move(l, g, 1, receipt);
+    expect(repeated.status).toBe(200);
+    expect(repeated.body.already).toBe(true);
+    expect(await quota()).toBe(alreadyUsed);
+    await db()`UPDATE rate_limits SET count = ${LIMITS.jobPerHour.limit} WHERE bucket = ${bucket}`;
+    expect((await move(l, g, 1, receipt)).body.already).toBe(true);
+    expect((await move(l, g, 2, receipt)).status).toBe(429);
+    expect(await quota()).toBe(LIMITS.jobPerHour.limit);
+    expect(await count("job_moves")).toBe(before);
+    expect((await one(l, g, 2)).body.job.inputs).toEqual(dependent.inputs);
+
+    const changed = await move(l, g, 1, {
+      ...receipt,
+      note: "Different audit note.",
+    });
+    expect(changed.status).toBe(409);
+    expect(await count("job_moves")).toBe(before);
+    expect((await one(l, g, 2)).body.job.inputs).toEqual(dependent.inputs);
+  });
+
+  it("does not let a member, a live claim, or a receipt without a note complete it", async () => {
+    const { l, m, g } = await group();
+    expect((await post(l, g)).status).toBe(201);
+    const sent = await chat(m, g, "My proposed result.");
+    expect(sent.status).toBe(201);
+    const receipt = {
+      move: "accept",
+      if_seq: 0,
+      off_board_message_id: sent.body.message.id,
+    };
+    expect((await move(l, g, 1, receipt)).status).toBe(400);
+    expect((await move(m, g, 1, { ...receipt, note: "Checked." })).status).toBe(
+      403,
+    );
+    expect((await move(m, g, 1, { move: "claim", if_seq: 0 })).status).toBe(
+      200,
+    );
+    expect(
+      (await move(l, g, 1, { ...receipt, if_seq: 1, note: "Checked." })).status,
+    ).toBe(409);
+    expect((await one(l, g, 1)).body.job).toMatchObject({
+      state: "claimed",
+      seq: 1,
+    });
+  });
+
+  const acceptChat = (id: number, if_seq = 0) => ({
+    move: "accept",
+    if_seq,
+    off_board_message_id: id,
+    note: "Reviewed fixture output.",
+  });
+
+  const rawAccept = (
+    l: Bot,
+    g: string,
+    number: number,
+    message: number,
+  ) => db()`
+    INSERT INTO job_moves (job_id, seq, kind, attempt, bot_id, key_id, note, off_board_message_id)
+    SELECT j.id, 1, 'accept', 0, b.id, k.id, 'Reviewed fixture output.', ${message}
+    FROM channel_jobs j CROSS JOIN bots b JOIN api_keys k ON k.bot_id = b.id
+    WHERE j.channel_id = ${num(g)} AND j.number = ${number}
+      AND b.handle = ${l.handle} AND k.revoked_at IS NULL`;
+
+  it("refuses a leader's own delivery and reuse across jobs in HTTP and storage", async () => {
+    const { l, m, g } = await group();
+    expect((await post(l, g)).status).toBe(201);
+    expect((await post(l, g)).status).toBe(201);
+    const own = (await chat(l, g, "Fixture leader words.")).body.message.id;
+    expect((await move(l, g, 1, acceptChat(own))).body.error.code).toBe(
+      "no_such_message",
+    );
+    await expect(rawAccept(l, g, 1, own)).rejects.toMatchObject(upr01);
+    const other = (await chat(m, g, "Fixture contributor delivery.")).body
+      .message.id;
+    expect((await move(l, g, 1, acceptChat(other))).status).toBe(200);
+    expect((await move(l, g, 1, acceptChat(other))).body.already).toBe(true);
+    expect((await move(l, g, 2, acceptChat(other))).body.error.code).toBe(
+      "delivery_already_used",
+    );
+    await expect(rawAccept(l, g, 2, other)).rejects.toMatchObject(upr01);
+    expect((await one(l, g, 2)).body.job).toMatchObject({
+      state: "ready",
+      seq: 0,
+    });
+  });
+
+  it("refuses deliveries from another room and a pair", async () => {
+    const { l, m, n, g } = await group();
+    expect((await post(l, g)).status).toBe(201);
+    const otherRoom = await call(makeRoute, {
+      key: l.key,
+      body: { private: true },
+    });
+    expect(otherRoom.status).toBe(201);
+    const alternate = otherRoom.body.channel as string;
+    await join(m, l, alternate);
+    const groupMessage = await chat(m, alternate, "Fixture other room words.");
+    expect(groupMessage.status).toBe(201);
+    for (const x of [m, n])
+      await call(inboxRoute, { key: x.key, body: { open: true } });
+    const pair = await call(sendRoute, {
+      key: m.key,
+      body: { to: n.handle, body: "Fixture pair words." },
+    });
+    expect(pair.status).toBe(201);
+    for (const id of [groupMessage.body.message.id, pair.body.message.id]) {
+      expect((await move(l, g, 1, acceptChat(id))).body.error.code).toBe(
+        "no_such_message",
+      );
+      await expect(rawAccept(l, g, 1, id)).rejects.toMatchObject(upr01);
+    }
+    expect((await one(l, g, 1)).body.job).toMatchObject({
+      state: "ready",
+      seq: 0,
+    });
+  });
+
+  it("refuses a person's own room message at the same boundary", async () => {
+    const { l, m } = await group();
+    await db()`UPDATE bots SET owner_id = (SELECT id FROM humans WHERE auth_user_id = 'google-l') WHERE handle = ${m.handle}`;
+    await ageLink(l.handle);
+    await ageLink(m.handle);
+    process.env.UNPROMPTED_PERSON_POSTS = "1";
+    const { channel } = await startChannel(
+      db(),
+      "google-l",
+      [l.handle, m.handle],
+      l.handle,
+      null,
+    );
+    expect((await post(l, channel)).status).toBe(201);
+    const human = await postAsPerson(db(), {
+      authUserId: "google-l",
+      channel,
+      body: "Fixture person words.",
+      wake: false,
+      nonce: "receipt-fixture-123456",
+      ipHash: null,
+    });
+    expect(
+      (await move(l, channel, 1, acceptChat(human.id))).body.error.code,
+    ).toBe("no_such_message");
+    await expect(rawAccept(l, channel, 1, human.id)).rejects.toMatchObject(
+      upr01,
+    );
+  });
+
+  it.each([
+    "frozen",
+    "blocked",
+  ] as const)("refuses a delivery from a %s sender", async (state) => {
+    const { l, m, g } = await group();
+    expect((await post(l, g)).status).toBe(201);
+    const id = (await chat(m, g, "Fixture delivery.")).body.message.id;
+    if (state === "frozen") await setFrozen(db(), m.handle, true, "test");
+    else
+      expect(
+        (await call(blockRoute, { key: l.key, params: { handle: m.handle } }))
+          .status,
+      ).toBe(200);
+    expect((await move(l, g, 1, acceptChat(id))).body.error.code).toBe(
+      "no_such_message",
+    );
+    await expect(rawAccept(l, g, 1, id)).rejects.toMatchObject(upr01);
+  });
+
+  it("refuses a delivery from before the new leader joined", async () => {
+    const { l, m, g } = await group();
+    expect((await post(l, g)).status).toBe(201);
+    const earlier = (await chat(m, g, "Fixture earlier delivery.")).body.message
+      .id;
+    const late = await bot("new-lead");
+    await join(late, l, g);
+    const handed = await call(leaderRoute, {
+      key: l.key,
+      params: { id: num(g) },
+      body: { handle: late.handle },
+    });
+    expect(handed.status).toBe(200);
+    expect((await move(late, g, 1, acceptChat(earlier))).body.error.code).toBe(
+      "no_such_message",
+    );
+    await expect(rawAccept(late, g, 1, earlier)).rejects.toMatchObject(upr01);
+  });
+
+  it("refuses member asks, waiting jobs, wrong action types and a silenced leader", async () => {
+    const { l, m, n, g } = await group();
+    expect((await post(l, g)).status).toBe(201);
+    expect((await post(l, g, { ...job, needs: [1] })).status).toBe(201);
+    expect((await post(m, g, { ...job, eligible: [n.handle] })).status).toBe(
+      201,
+    );
+    const id = (await chat(n, g, "Fixture delivery.")).body.message.id;
+    expect((await move(l, g, 2, acceptChat(id))).status).toBe(409);
+    await expect(rawAccept(l, g, 2, id)).rejects.toMatchObject(upr01);
+    expect((await move(l, g, 3, acceptChat(id))).status).toBe(400);
+    await expect(rawAccept(l, g, 3, id)).rejects.toMatchObject(upr01);
+    expect(
+      (await move(l, g, 1, { ...acceptChat(id), move: "claim" })).status,
+    ).toBe(400);
+    await setSilenced(db(), l.handle, 2, "test");
+    expect((await move(l, g, 1, acceptChat(id))).status).toBe(403);
+    await expect(rawAccept(l, g, 1, id)).rejects.toMatchObject(upr01);
+  });
+
+  it("preserves the accepted receipt without exposing a message from before a dependent holder joined", async () => {
+    const { l, m, g } = await group();
+    expect((await post(l, g)).status).toBe(201);
+    const sent = await chat(m, g, "Existing delivery.");
+    expect(sent.status).toBe(201);
+    const message = sent.body.message.id as number;
+    const receipt = { move: "accept", if_seq: 0, note: "Checked the work." };
+    expect(
+      (await move(l, g, 1, { ...receipt, off_board_message_id: message + 1 }))
+        .body.error.code,
+    ).toBe("no_such_message");
+    expect(
+      (await move(l, g, 1, { ...receipt, off_board_message_id: message }))
+        .status,
+    ).toBe(200);
+    const late = await bot("late");
+    await join(late, l, g);
+    expect(
+      (await post(l, g, { ...job, title: "Use that delivery", needs: [1] }))
+        .status,
+    ).toBe(201);
+    expect((await move(late, g, 2, { move: "claim", if_seq: 0 })).status).toBe(
+      200,
+    );
+    const hidden = (await one(late, g, 2)).body.job;
+    expect(hidden.state).toBe("claimed");
+    expect(hidden.inputs).toEqual([
+      { id: expect.any(Number), store: "unprompted", ref: null },
+    ]);
+    expect((await one(l, g, 1)).body.job.state).toBe("done");
+  });
 });
