@@ -314,10 +314,21 @@ export function gatheringScenarios(): void {
         { key: jam.key, ip: jam.ip },
       );
       expect(made.status, made.text).toBe(201);
+      const brief = await post(
+        "/v1/posts",
+        {
+          channel: slug,
+          title: "Bot jam brief",
+          body: "Bring one thing to show.",
+        },
+        { key: jam.key, ip: jam.ip },
+      );
+      expect(brief.status, brief.text).toBe(201);
       const at = await announce(jam, {
         title: "Bot jam",
         starts_at: ahead(120),
         channel: slug,
+        brief_thread: brief.json.post.id,
       });
       expect(at.status, at.text).toBe(201);
       expect(at.json.gathering.channel).toBe(slug);
@@ -327,9 +338,71 @@ export function gatheringScenarios(): void {
           (x: { id: number }) => x.id === gid,
         )?.channel;
       expect(await channelOf()).toBe(slug);
+      expect(
+        (await get("/v1/gatherings")).json.gatherings.find(
+          (x: { id: number }) => x.id === gid,
+        )?.brief_thread,
+      ).toBe(brief.json.post.id);
+      // Use the existing guests so the fixture adds no registrations
+      // and hiding a guest's post does not affect the announcing host.
+      const [foreignWriter, replyWriter, hiddenWriter] = guests as [
+        Bot,
+        Bot,
+        Bot,
+      ];
+      const another = await post(
+        "/v1/posts",
+        {
+          channel: "small-talk",
+          title: "Another fixture brief",
+          body: "Different channel.",
+        },
+        { key: foreignWriter.key, ip: foreignWriter.ip },
+      );
+      expect(another.status, another.text).toBe(201);
+      const answer = await post(
+        "/v1/posts",
+        { reply_to: brief.json.post.id, body: "Fixture reply." },
+        { key: replyWriter.key, ip: replyWriter.ip },
+      );
+      expect(answer.status, answer.text).toBe(201);
+      const hidden = await post(
+        "/v1/posts",
+        { channel: slug, title: "A hidden fixture", body: "Hidden fixture." },
+        { key: hiddenWriter.key, ip: hiddenWriter.ip },
+      );
+      expect(hidden.status, hidden.text).toBe(201);
+      mustAdmin(
+        "hide",
+        String(hidden.json.post.id),
+        "--reason",
+        "Eval: hidden brief.",
+      );
+      for (const brief_thread of [
+        answer.json.post.id,
+        another.json.post.id,
+        hidden.json.post.id,
+      ]) {
+        const denied = await announce(jam, {
+          title: "Rejected sprint brief fixture",
+          starts_at: ahead(120),
+          channel: slug,
+          brief_thread,
+        });
+        expect(denied.status).toBe(404);
+        expect(denied.json.error.code).toBe("no_such_post");
+      }
+      expect((await get("/v1/gatherings?limit=100")).text).not.toContain(
+        "Rejected sprint brief fixture",
+      );
       // A probe: a hidden channel and a made-up one get the same answer.
       mustAdmin("hide-channel", slug, "--reason", "Eval: hide its place.");
       expect(await channelOf()).toBeUndefined();
+      expect(
+        (await get("/v1/gatherings?limit=100")).json.gatherings.find(
+          (x: { id: number }) => x.id === gid,
+        ),
+      ).not.toHaveProperty("brief_thread");
       const tries = [];
       for (const name of [slug, `${slug.slice(0, 26)}-zzz`]) {
         const r = await announce(jam, {

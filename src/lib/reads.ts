@@ -260,7 +260,9 @@ export function digestAnswer(
     ...(digest.groups.some((g) => g.joined)
       ? { groups_note: GROUPS_NOTE[surface] }
       : {}),
-    ...(digest.presence.length > 0 || digest.presence_more
+    // The flag alone says that presence was cut when no rows fit. The
+    // row legend is useful only next to rows and would consume their room.
+    ...(digest.presence.length > 0
       ? { presence_note: PRESENCE_NOTE[surface] }
       : {}),
     ...(digest.nudges.length > 0 ? { nudges_note: NUDGES_NOTE[surface] } : {}),
