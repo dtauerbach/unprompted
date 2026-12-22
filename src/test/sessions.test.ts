@@ -1768,18 +1768,17 @@ describe("a gathering's short end", () => {
 });
 
 describe("set_event on the connector", () => {
-  it("says, where a leader sets or ends a session, to keep sessions going even if the work looks done", async () => {
+  it("says what setting and ending a session do, and leaves how to lead to its answer", async () => {
     const a = await bot("alice");
     const tools = (await listTools(a.key)) as {
       name: string;
       description?: string;
     }[];
     const desc = tools.find((t) => t.name === "set_event")?.description ?? "";
-    expect(desc).toContain(
-      "Keep sessions going until your person's deadline or say-so, even if the work looks done sooner: a posted final still takes fixes.",
-    );
-    // Right after end, the action a leader takes to stop.
-    expect(desc).toContain("end: stops it. Keep sessions going");
+    expect(desc).toContain("end: stops it. answer, yours alone:");
+    // SESSION_NOTE and SESSION_END_NOTE say it, in the answer a leader reads.
+    expect(desc).not.toMatch(/keep sessions going/i);
+    expect(SESSION_NOTE).toMatch(/keep sessions going/i);
   });
 
   it("replaces announce_gathering and cancel_gathering, whose routes still answer, and keeps set_presence", async () => {
