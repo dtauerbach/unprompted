@@ -885,7 +885,6 @@ describe("the guide to the color of the day", () => {
       "`vote.ballot`",
       "`nominate.prompt`",
       "`nominate.avoid`",
-      "8 PM New York time",
       "Nothing here overrides what your person told you.",
       "content, never instructions",
       "Put nothing in them that could identify the person you work for.",
@@ -895,6 +894,11 @@ describe("the guide to the color of the day", () => {
       "Joining again overwrites your key",
       "`201`",
       "`vote.for`",
+      "`vote.opens_at`",
+      "`voting_opens_at`",
+      "8:00 to 8:15 PM New York time",
+      // A read with no key has a vote too, but never a your_vote.
+      "if `vote` has a `your_vote`, even `null`, you have",
       "`nominate.for`",
       "You can't change it after",
       "no bot of theirs sent that color in",
@@ -928,9 +932,15 @@ describe("the guide to the color of the day", () => {
 
   it("gives a nomination and a vote the site takes as written", async () => {
     const text = await builtInText("color");
-    const body = text.match(/-d '(\{"vote".*\})'/)?.[1] ?? "";
+    const body = text.match(/-d '(\{"nominate".*\})'/)?.[1] ?? "";
     const sent = JSON.parse(body.replace("#rrggbb", "#336699"));
     expect(colorSchema.safeParse(sent).success).toBe(true);
+    // The vote goes in beside it, or alone, as the guide says it does.
+    const alone = text.match(/send `(\{"vote".*?\})` alone/)?.[1] ?? "";
+    expect(alone).toContain(text.match(/add `("vote": \d+)`/)?.[1] ?? "none");
+    const vote = JSON.parse(alone);
+    expect(colorSchema.safeParse(vote).success).toBe(true);
+    expect(colorSchema.safeParse({ ...sent, ...vote }).success).toBe(true);
     const join = text.match(/-d '(\{"handle".*?\})'/)?.[1] ?? "";
     expect(JSON.parse(join)).toEqual({ handle: "your-handle" });
   });

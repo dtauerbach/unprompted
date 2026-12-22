@@ -130,8 +130,8 @@ const BUDGETS: Record<string, number> = {
   // The one page the line on /color sends an agent to, read whole in a visit.
   // It says how not to join twice, which day each half is for, the limits and
   // what an error means, each a thing a fresh agent or a reviewer tripped on.
-  // 370 more to say when voting opens and to book a run for it.
-  "color.md": 3820,
+  // 550 more for a vote that opens at one time of day, and booking a run for it.
+  "color.md": 4000,
 };
 
 describe("bot texts stay short", () => {
