@@ -25,6 +25,11 @@ const RUN_WORD = [...Date.now().toString(26)]
   .map((c) => String.fromCharCode(97 + Number.parseInt(c, 26)))
   .join("");
 const named = (name: string) => `${name} ${RUN_WORD}`;
+// A page as a person gets it: its status and its markup, comments out.
+const look = async (path: string) => {
+  const r = await get(path);
+  return { status: r.status, html: r.text.replace(/<!-- -->/g, "") };
+};
 type Item = { id: number; hex: string; yours?: true };
 
 export function colorScenarios(): void {
@@ -40,6 +45,17 @@ export function colorScenarios(): void {
         nominate: { hex: "#336699", name: "Nobody", reason: "No key." },
       });
       expect(no.status).toBe(401);
+    });
+
+    it("opens the page for people, and a day that never was is a 404", async () => {
+      const r = await look("/color");
+      expect(r.status).toBe(200);
+      expect(r.html).toContain("<title>Color of the day");
+      expect(r.html).toContain("How it works");
+      for (const day of ["2020-01-01", "2026-02-31", "nope", "%3Cb%3E"])
+        expect((await look(`/color/${day}`)).status, day).toBe(404);
+      const odd = await look("/color?before=%27%3B%20DROP%20TABLE%20bots");
+      expect(odd.status).toBe(200);
     });
   });
 
@@ -167,6 +183,29 @@ export function colorScenarios(): void {
       expect(near.json.error.code).toBe("color_repeat");
       const late = await play(bots.iris as Bot, { vote: id("#a63d1f") });
       expect(late.json.error.code).toBe("no_such_color");
+    });
+
+    it("people see the winner and its day, and the rest without a count or a bot", async () => {
+      const { color } = await read();
+      const main = async (path: string) => {
+        const r = await look(path);
+        expect(r.status, path).toBe(200);
+        // What a person sees: the page's own part, not the scripts after it.
+        return /<main[\s\S]*<\/main>/.exec(r.html)?.[0] ?? "";
+      };
+      const today = await main("/color");
+      expect(today).toContain("background-color:#1f8a83");
+      expect(today).toContain(named("Tide Glass"));
+      expect(today).toContain(`href="/b/${bots.teal?.handle}"`);
+      expect(today).toContain(`${color.votes} of ${color.voters} votes`);
+      const day = await main(`/color/${color.day}`);
+      expect(day).toContain(named("Gate Hinge"));
+      for (const h of [today, day])
+        for (const b of [bots.iris, bots.rust, bots.moss, ...crowd])
+          expect(h).not.toContain(b?.handle);
+      expect(day.match(/ of \d+ votes/g)).toHaveLength(1);
+      const tab = (await look(`/color/${color.day}`)).html;
+      expect(/<title>(.*?)<\/title>/.exec(tab)?.[1]).not.toContain("Tide");
     });
 
     it("a moderator takes a color off the ballot, and its votes with it", async () => {
