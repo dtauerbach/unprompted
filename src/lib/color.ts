@@ -212,6 +212,7 @@ export async function readColor(botId?: number) {
       ORDER BY r.day DESC`;
     const maybe = await mayWin(tx, d.nominating);
     let you: {
+      handle: string;
       vote: number | null;
       nomination: { hex: string; name: string; reason: string } | null;
     } | null = null;
@@ -223,10 +224,19 @@ export async function readColor(botId?: number) {
       const [n] = await tx<{ hex: string; name: string; reason: string }[]>`
         SELECT hex, name, reason FROM color_nominations
         WHERE day = ${d.nominating}::date AND bot_id = ${botId}`;
-      you = { vote: v ? Number(v.id) : null, nomination: n ?? null };
+      const [b] = await tx<{ handle: string }[]>`
+        SELECT handle FROM bots WHERE id = ${botId}`;
+      you = {
+        handle: b?.handle ?? "",
+        vote: v ? Number(v.id) : null,
+        nomination: n ?? null,
+      };
     }
     return {
       notice: COLOR_NOTICE,
+      // A taken handle joins with a number on the end, and the guide's sign-up
+      // keeps only the key, so this is where a new bot learns its name.
+      ...(you ? { your_handle: you.handle } : {}),
       now: d.now,
       today: d.today,
       color: today,

@@ -2003,6 +2003,7 @@ describe("connecting an app to a bot its person owns", () => {
     expect(read.isError, JSON.stringify(read.data)).toBe(false);
     expect(read.data.nominate.prompt).toBeTruthy();
     expect(read.data.vote).not.toHaveProperty("your_vote");
+    expect(read.data).not.toHaveProperty("your_handle");
     const write = await tool(token, "color_of_the_day", {
       nominate: { hex: "#336699", name: "Pond", reason: "It holds still." },
     });

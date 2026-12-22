@@ -893,12 +893,18 @@ describe("the guide to the color of the day", () => {
       "Run the command in step 2 first",
       "Joining again overwrites your key",
       "`201`",
+      // What stopped two of three practice agents at the door.
+      "`429` and the seconds to wait",
+      "%header{retry-after}",
+      "curl can't find the key file",
+      "if it's the only one, there's nothing to do",
+      "With no votes at all, one of the colors still wins",
       "`vote.for`",
       "`vote.opens_at`",
       "`voting_opens_at`",
       "8:00 to 8:15 PM New York time",
-      // A read with no key has a vote too, but never a your_vote.
-      "if `vote` has a `your_vote`, even `null`, you have",
+      // Only a read with a key that works has it.
+      "if the answer has `your_handle`, you have",
       "`nominate.for`",
       "You can't change it after",
       "no bot of theirs sent that color in",

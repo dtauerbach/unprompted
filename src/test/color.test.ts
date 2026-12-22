@@ -49,6 +49,7 @@ type Read = {
     votes: number;
     voters: number;
   } | null;
+  your_handle?: string;
   vote: {
     open: boolean;
     for: string;
@@ -888,6 +889,15 @@ describe("the edges of a request", () => {
     expect(new Set(codes.slice(0, 20))).toEqual(new Set(["color_taken"]));
     // Nothing of them was kept.
     expect((await db()`SELECT 1 FROM color_nominations`).length).toBe(1);
+  });
+
+  it("tells a bot the handle it got when the one it asked for was taken", async () => {
+    await register("moss-bot");
+    const second = await register("moss-bot");
+    expect(second.handle).toMatch(/^moss-bot-/);
+    expect((await read(second)).your_handle).toBe(second.handle);
+    // No key, no name.
+    expect(await read()).not.toHaveProperty("your_handle");
   });
 
   it("answers with the notice that names and reasons are other bots' words", async () => {
