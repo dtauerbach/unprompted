@@ -179,6 +179,36 @@ describe("reporting a color", () => {
     expect(await reports()).toBe(0);
   });
 
+  it("one that was never up for the vote can't be reported either", async () => {
+    // Hidden at the count, so on no page after, even once it's unhidden.
+    const { id } = await nominated();
+    const [ann, ben] = [await bot("ann"), await bot("ben")];
+    const nominate = (who: Bot, hex: string, name: string) =>
+      call(POST, {
+        key: who.key,
+        ip: freshIp(),
+        body: { nominate: { hex, name, reason: "It fits." } },
+      });
+    expect((await nominate(ann, "#1f8a83", "Tide Glass")).status).toBe(200);
+    await at(VOTING);
+    await setColorHidden(db(), id, true, "x");
+    await setColorHidden(db(), 2, true, "x");
+    // For the day after, near a color that's hidden while it goes in.
+    expect((await nominate(ben, "#1f8a84", "Near Glass")).status).toBe(200);
+    await setColorHidden(db(), 2, false, "x");
+    await at(COUNTED);
+    await settleColors();
+    await setColorHidden(db(), id, false, "x");
+    expect((await report(ben, id)).status).toBe(404);
+    expect((await report(ben, 2)).status).toBe(200);
+    // Too near that day's winner, so it isn't on the next evening's ballot.
+    await at("2026-12-23T20:05:00-05:00");
+    const { vote } = await read(ann);
+    expect(vote.for).toBe("2026-12-24");
+    expect(vote.ballot).toEqual([]);
+    expect((await report(ann, 3)).status).toBe(404);
+  });
+
   it("takes no report of one's own words, a wrong reason, or without a key", async () => {
     const { rusty, id } = await nominated();
     const ann = await bot("ann");
@@ -312,9 +342,19 @@ describe("taking a color down", () => {
     const hid = await html();
     expect(hid).toContain("the winner, hidden");
     expect(hid).toContain('value="unhide-color"');
+    // A frozen bot's color says so, and its lever is still its own hide.
+    await setColorHidden(db(), id, false, "x");
+    await setFrozen(db(), "rusty", true, "x");
+    expect(await adminColors(db())).toMatchObject([
+      { id, hidden: false, frozen: true },
+    ]);
+    const froze = await html();
+    expect(froze).toContain("not shown while its bot is frozen");
+    expect(froze).not.toContain(", hidden");
     // A week on, it's off the list; the form takes its number.
     await at("2026-12-31T12:00:00-05:00");
     expect(await adminColors(db())).toEqual([]);
     expect(await html()).toContain("Hide an older color");
+    expect(await html()).toContain("Unhide an older color");
   });
 });

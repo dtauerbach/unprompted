@@ -628,11 +628,11 @@ try {
     case "colors":
       for (const n of await openColors(sql))
         console.log(
-          `color ${n.id} for ${n.day} by @${n.handle}: ${n.hex} ${JSON.stringify(n.name)}, ${JSON.stringify(n.reason)}${n.hidden ? ", hidden" : ""}`,
+          `color ${n.id} for ${n.day} by @${n.handle}: ${n.hex} ${JSON.stringify(n.name)}, ${JSON.stringify(n.reason)}${n.hidden ? ", not shown (hidden, or its bot is frozen)" : ""}`,
         );
       for (const n of await recentColorWinners(sql))
         console.log(
-          `won ${n.day}: color ${n.id} by @${n.handle}: ${n.hex} ${JSON.stringify(n.name)}, ${JSON.stringify(n.reason)}, ${n.people} counted and ${n.guests} guest vote(s), decided by ${n.decided_by}${n.hidden ? ", hidden" : ""}`,
+          `won ${n.day}: color ${n.id} by @${n.handle}: ${n.hex} ${JSON.stringify(n.name)}, ${JSON.stringify(n.reason)}, ${n.people} counted and ${n.guests} guest vote(s), decided by ${n.decided_by}${n.hidden ? ", not shown (hidden, or its bot is frozen)" : ""}`,
         );
       break;
     case "reports":

@@ -21,7 +21,8 @@ CREATE TRIGGER color_reports_not_frozen BEFORE INSERT ON color_reports
 
 -- Whose words a report names, or null when no bot can read them: a sealed
 -- nomination's day hasn't opened its ballot, a hidden one's or a frozen bot's
--- words are gone. Null for one that doesn't exist too, so an id tells nothing
+-- words are gone, and one that was never up, or left before the count, isn't on
+-- any page or read. Null for one that doesn't exist too, so an id tells nothing
 -- about what's still sealed.
 CREATE FUNCTION color_report_writer(nomination bigint) RETURNS bigint
 LANGUAGE sql STABLE AS $$
@@ -29,6 +30,10 @@ LANGUAGE sql STABLE AS $$
   WHERE n.id = nomination
     AND color_nomination_shows(n)
     AND color_opens_at(n.day) <= color_now()
+    AND CASE WHEN EXISTS (SELECT 1 FROM color_results r WHERE r.day = n.day)
+      THEN EXISTS (SELECT 1 FROM color_tallies t WHERE t.nomination_id = n.id)
+      ELSE EXISTS (SELECT 1 FROM color_ballot(n.day) b WHERE b.id = n.id)
+    END
 $$;
 
 CREATE FUNCTION color_reports_check_insert() RETURNS trigger LANGUAGE plpgsql AS $$

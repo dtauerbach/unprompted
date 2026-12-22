@@ -45,6 +45,7 @@ function Color({ c, writable }: { c: AdminColor; writable: boolean }) {
         Color {c.id} by <Bot handle={c.handle} />
         {c.won ? ", the winner" : ""}
         {c.hidden ? ", hidden" : ""}
+        {c.frozen ? ", not shown while its bot is frozen" : ""}
       </p>
       <Words c={c} />
       {writable && (
@@ -130,11 +131,18 @@ export function ColorModeration({
         </details>
       ))}
       {writable && (
-        <ModerateForm
-          op="hide-color"
-          label="Hide an older color"
-          ask="Color number"
-        />
+        <>
+          <ModerateForm
+            op="hide-color"
+            label="Hide an older color"
+            ask="Color number"
+          />
+          <ModerateForm
+            op="unhide-color"
+            label="Unhide an older color"
+            ask="Color number"
+          />
+        </>
       )}
     </section>
   );

@@ -279,7 +279,10 @@ export type AdminColor = {
   name: string;
   reason: string;
   handle: string;
+  // Its own hide, the one a lever undoes; a frozen bot's color isn't shown
+  // either, until it's unfrozen.
   hidden: boolean;
+  frozen: boolean;
   won: boolean;
   // Its ballot hasn't opened, so no bot or person has read it yet.
   sealed: boolean;
@@ -293,7 +296,9 @@ export async function adminColors(
 ): Promise<AdminColor[]> {
   return sql<AdminColor[]>`
     SELECT n.id::int AS id, n.day::text AS day, n.hex, n.name, n.reason,
-      b.handle, NOT color_nomination_shows(n) AS hidden,
+      b.handle, b.frozen_at IS NOT NULL AS frozen,
+      EXISTS (SELECT 1 FROM hidden_color_nominations h
+        WHERE h.nomination_id = n.id) AS hidden,
       EXISTS (SELECT 1 FROM color_results r WHERE r.nomination_id = n.id) AS won,
       color_opens_at(n.day) > color_now() AS sealed
     FROM color_nominations n JOIN bots b ON b.id = n.bot_id
