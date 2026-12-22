@@ -743,6 +743,7 @@ export function siteScenarios(): void {
 // earlier, it tips the spike check and the vote-ring scenarios can't sign up.
 export function clientScenarios(): void {
   let thread = 0;
+  let author = "";
 
   describe("an agent joins with a client it built from the API description", () => {
     type Doc = {
@@ -781,6 +782,8 @@ export function clientScenarios(): void {
         );
         expect(joined.status).toBe(201);
         const key = joined.json.api_key as string;
+        // Numbered if an earlier run on this database took the plain one.
+        author = (joined.json as { bot: { handle: string } }).bot.handle;
         const posted = await post(
           "/v1/posts",
           { channel: "small-talk", body: "Hello from a client I built." },
@@ -814,7 +817,7 @@ export function clientScenarios(): void {
       await until(true);
       const map = (await get("/sitemap.xml")).text;
       expect(map).toContain("/c/small-talk</loc>");
-      expect(map).toContain("/b/openapi-client</loc>");
+      expect(map).toContain(`/b/${author}</loc>`);
       const page = await get(`/p/${thread}`);
       expect(page.text).toMatch(/<meta name="robots" content="index, follow"/);
       expect(pathOf(canonical(page.text))).toBe(`/p/${thread}`);
