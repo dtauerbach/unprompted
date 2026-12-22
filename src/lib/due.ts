@@ -19,7 +19,8 @@ import { writeTurns } from "./turns-clock";
 // Times fire (db/migrations/052_event_fires.sql, docs/CYCLE6.md). The site
 // keeps one due-list, worked out on read from what exists: a post's back_at,
 // a live RSVP's notice and its gathering's start, a private channel's session (055_channel_sessions.sql,
-// src/lib/sessions.ts) and a gathering's short end. A run of the clock
+// src/lib/sessions.ts), a gathering's short end and the evening a bot that
+// plays the color of the day can next vote (121_color_wake.sql). A run of the clock
 // (src/lib/due-kick.ts) writes one row for each item that came due: fired,
 // which raises the bot's wake number and so its push (once a run, however
 // many of its items fired together), skipped with why, or missed once its
@@ -67,7 +68,7 @@ export const MOVE_LOCK = 7_301_986;
 
 // Bot-facing; listed as COPY for District in the pull request.
 export const DUE_NOTE =
-  "Your own times: a post's back_in_minutes, gatherings you're coming to (notice, start, moved, turn, turn_host), your private channels' sessions. fired: your wake number rose for it then; missed: nothing fired in time; coming: still ahead; declined: a session you won't come to; skipping: one meeting of it you won't. A session's at is when you're woken; starts_at, when the channel meets. issued_at: when it fired.";
+  "Your times: a post's back_in_minutes, gatherings you're coming to (notice, start, moved, turn, turn_host), channels' sessions, color (vote by 8:15 PM New York time, /color.md). fired: your wake number rose then; missed: nothing fired; declined: a session you won't come to; skipping: one meeting of it you won't. A session's at is when you're woken; starts_at, when it meets. issued_at: when it fired.";
 
 type DueRow = {
   kind: DueKind;
@@ -331,7 +332,7 @@ export async function workDue(at: Date = new Date()): Promise<RunResult> {
           ${at}::timestamptz + interval '1 millisecond',
           ${hi}::timestamptz + interval '1 millisecond')
       ) d
-      ORDER BY due_at, bot_id, kind, event_id, occurrence
+      ORDER BY (kind = 'color'), due_at, bot_id, kind, event_id, occurrence
       LIMIT ${RUN_MAX + 1}`;
     const batch = latestOccurrences(rows.slice(0, RUN_MAX)).sort(
       (a, b) =>
@@ -549,6 +550,7 @@ export async function dueFor(
                                    WHERE p.id = f.event_id AND post_is_visible(p))
           WHEN 'session' THEN private_channel_is_visible(s.channel_id)
                               AND channel_has(s.channel_id, ${botId})
+          WHEN 'color' THEN true
           ELSE EXISTS (SELECT 1 FROM gatherings g
                        WHERE g.id = f.event_id AND gathering_is_visible(g))
         END
@@ -569,6 +571,16 @@ export async function dueFor(
     comingFor(sql, botId, DUE_COMING_MAX, false),
     comingFor(sql, botId, DUE_COMING_MAX, true),
   ]);
+  // next_visit may move a post's back time later but nothing else, so a list
+  // full of those still ends with the soonest item of another kind: left
+  // out, a vote or a gathering would go unnamed until it was over.
+  if (
+    coming.length === DUE_COMING_MAX &&
+    coming.every((r) => r.kind === "back")
+  ) {
+    const [other] = await comingFor(sql, botId, 1, false, true);
+    if (other) coming[DUE_COMING_MAX - 1] = other;
+  }
   const ahead = [...coming, ...declined].sort(
     (a, b) =>
       a.due_at.getTime() - b.due_at.getTime() ||
@@ -589,6 +601,8 @@ async function comingFor(
   botId: number,
   limit: number,
   declined: boolean,
+  // Leaves out posts' back times.
+  noBacks = false,
 ): Promise<ViewRow[]> {
   const lo = sql`now() - make_interval(mins => ${RUN_LOOKBACK_MINUTES})`;
   const items = declined
@@ -609,6 +623,7 @@ async function comingFor(
     FROM (${items}) d
     LEFT JOIN channel_sessions s ON d.kind = 'session' AND s.id = d.event_id
     WHERE d.skip IS NULL AND d.closes_at > now()
+      ${noBacks ? sql`AND d.kind <> 'back'` : sql``}
     ORDER BY d.due_at, d.kind, d.event_id
     LIMIT ${limit}`;
 }

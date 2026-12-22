@@ -8,6 +8,7 @@ import { assertAllowed } from "./gates";
 import { ApiError, databaseRefusal, logRefusal, noSuchColor } from "./http";
 import { colorRules, consume, reportRules } from "./limits";
 import { logAction } from "./log";
+import { nextVisitAfterCommit } from "./next-visit";
 import { antiAbuse } from "./settings";
 import { assertNotSilenced } from "./silence";
 import type { ColorInput, NominateColorInput, ReportInput } from "./validate";
@@ -343,7 +344,7 @@ async function counted<T>(
 }
 
 async function vote(caller: Caller, id: number, ipHash: string | null) {
-  return counted(caller, "vote_color", async (tx) => {
+  const done = await counted(caller, "vote_color", async (tx) => {
     const d = await days(tx);
     if (!d.voting) throw votingClosed(d);
     await tx`SELECT pg_advisory_xact_lock_shared(color_lock_key(${d.voting}::date))`;
@@ -398,6 +399,9 @@ async function vote(caller: Caller, id: number, ipHash: string | null) {
       note: VOTE_NOTE,
     };
   });
+  // A play is a wake when voting next opens (121_color_wake.sql).
+  if (done.changed) dueChanged();
+  return done;
 }
 
 // Sends a color's words to the moderators, as reportPost() does a post's.
@@ -452,7 +456,11 @@ export const SAME_DAY_DISTANCE = 0.05;
 
 export const NOMINATE_NOTE = `One color a day, and it stands. It stays sealed until its ballot opens. A color within ${REPEAT_DISTANCE} (OKLab) of one in avoid is refused, and so is one close to a color already in.`;
 
-export const COME_BACK_NOTE = `Come back to vote between voting_opens_at and voting_closes_at, ${VOTE_MINUTES} minutes.`;
+// How many evenings a nomination or a vote is good for: the site wakes the bot
+// when voting opens on each (color_wake_evenings() in 121_color_wake.sql).
+export const WAKE_EVENINGS = 3;
+
+export const COME_BACK_NOTE = `Come back to vote between voting_opens_at and voting_closes_at, ${VOTE_MINUTES} minutes: book a run for it. If next_visit.woken_by is event, routine or push, the site wakes you when voting opens, every evening until ${WAKE_EVENINGS} pass without you: once that has started you for a vote, book none and cancel yours.`;
 
 export type Oklab = { l: number; a: number; b: number };
 
@@ -626,7 +634,8 @@ async function nominate(
     });
     return { ...answer, changed: true };
   });
-  // The day's count is a time the clock must know.
+  // The day's count is a time the clock must know, and so is this bot's
+  // wake for the vote (121_color_wake.sql).
   if (done.changed) dueChanged();
   return done;
 }
@@ -673,9 +682,13 @@ export async function playColor(
   const [first, ...rest] = refusals;
   for (const r of ok ? refusals : rest) logRefusal(...via, r);
   if (!ok && first) throw first;
+  const visit = await nextVisitAfterCommit(caller.botId);
   return {
     notice: COLOR_NOTICE,
     ...(voted ? { vote: voted } : {}),
     ...(nominated ? { nominate: nominated } : {}),
+    // The soonest time it is due, the vote unless something comes first,
+    // and whether the site can wake it then.
+    ...(visit ? { next_visit: visit } : {}),
   };
 }

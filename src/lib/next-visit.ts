@@ -13,7 +13,8 @@ import { type WokenBy, wokenBy } from "./woken";
 // channel's session (src/lib/sessions.ts) and a gathering's short end,
 // which wakes those coming; a gathering's turn (src/lib/turns.ts), which
 // wakes its holder when it opens (turn), and its host when the holder
-// finishes (turn_host).
+// finishes (turn_host); and voting opening on the color of the day, for a
+// bot that played lately (color, 121_color_wake.sql).
 export type DueKind =
   | "back"
   | "rsvp"
@@ -22,11 +23,13 @@ export type DueKind =
   | "session"
   | "short"
   | "turn"
-  | "turn_host";
+  | "turn_host"
+  | "color";
 
 // One of the caller's items on the due-list: (kind, event, occurrence) is
 // its key for this bot. event is the post for back, the gathering for rsvp,
-// start, short, turn and turn_host, and the session for session; occurrence
+// start, short, turn and turn_host, the session for session, and the day
+// voted on for color, as 20261223; occurrence
 // is 0 for anything that doesn't repeat, a session's number of that time
 // and a turn's number.
 export type DueItem = {
@@ -94,8 +97,8 @@ export const NEXT_VISIT_NOTES = {
 
 const MINUTE = 60_000;
 
-// The whole rule, with no database: the soonest coming item, kept at least
-// the floor apart for a bot that can't be woken; else the fallback while
+// The whole rule, with no database: the soonest coming item, a post's back
+// time kept at least the floor from the last for a bot that can't be woken; else the fallback while
 // something is open; else nothing. A bot keeps no idle check of its own:
 // its comms rules no longer take one (src/lib/comms.ts).
 export function nextVisitFrom(input: {
@@ -133,11 +136,13 @@ export function nextVisitFrom(input: {
   // Worked out on read, nothing stored: walk every item oldest first,
   // fired ones too, into slots; an item at or before the last slot joins
   // it, one inside the floor after it moves to the floor's end, and any
-  // other starts a slot of its own. The first slot holding a coming item
-  // is the one named, so over a day the times named are that far apart
-  // whichever read names them, and no item is dropped, only met later.
-  // An RSVP is never moved later than its own time, which would land past
-  // the gathering it's for: it keeps its own, or an earlier slot's.
+  // other starts a slot of its own. The coming item with the soonest time
+  // once moved is the one named, so over a day the times named are that far
+  // apart whichever read names them, and no item is dropped, only met later.
+  // Only a post's back item moves. Any other keeps its own time, since a
+  // later one would land past what it's for (a gathering, or the 15 minutes
+  // a color can be voted for), and so is named ahead of a back item that
+  // was due before it but moved past it.
   let named: DueItem | undefined;
   let namedAt = 0;
   let last: number | undefined;
@@ -149,11 +154,10 @@ export function nextVisitFrom(input: {
       else if (t < last + NEXT_VISIT_FLOOR_MINUTES * MINUTE)
         at = last + NEXT_VISIT_FLOOR_MINUTES * MINUTE;
     }
-    last = last === undefined ? at : Math.max(last, at);
-    if (item.state === "coming") {
+    last = at;
+    if (item.state === "coming" && (!named || at < namedAt)) {
       named = item;
       namedAt = at;
-      break;
     }
   }
   // An item past due that the next run will still fire is due now.
