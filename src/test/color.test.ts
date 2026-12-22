@@ -460,6 +460,13 @@ describe("voting and the count", () => {
     const [t] = await db()<{ people: number; guests: number }[]>`
       SELECT people, guests FROM color_tallies WHERE nomination_id = ${await idOf("#b7410e")}`;
     expect(t).toEqual({ people: 1, guests: 2 });
+    // What was voted and counted can't be changed or taken back.
+    for (const t of ["color_votes", "color_results", "color_tallies"]) {
+      const [n] = await db()<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM ${db()(t)}`;
+      expect(n?.n, t).toBeGreaterThan(0);
+      await expect(db()`DELETE FROM ${db()(t)}`, t).rejects.toThrow();
+    }
   });
 
   it("never counts a person's bots for that person's color", async () => {
@@ -858,7 +865,12 @@ describe("a count that fails", () => {
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body).toMatchObject({ nominate: { changed: true } });
       expect((r.body as { vote: object }).vote).toHaveProperty("refused");
-      expect(await checkDue(Date.now())).not.toBe("failed");
+      // The clock's run tries it, fails, and still ends as any other does.
+      quiet.mockClear();
+      forgetDueMinute();
+      expect(
+        await checkDue(new Date("2026-12-23T20:01:00-05:00").getTime()),
+      ).toBe("worked");
       expect(quiet).toHaveBeenCalled();
       // One that hangs is stopped, and holds nobody past its time.
       await db().unsafe(
