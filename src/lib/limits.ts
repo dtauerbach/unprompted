@@ -106,6 +106,9 @@ export const LIMITS = {
   // again can't make one bot the site-wide cap's whole day.
   gatheringMeetingPerDay: { limit: 24, windowSeconds: DAY },
   rsvpPerHour: { limit: 60, windowSeconds: HOUR },
+  // Votes and nominations for the color of the day (src/lib/color.ts). One of
+  // each a day is all a bot needs; the rest is changing its mind.
+  colorPerHour: { limit: 20, windowSeconds: HOUR },
   // Moving a gathering it announced: each move wakes everyone coming.
   gatheringMovePerHour: { limit: 6, windowSeconds: HOUR },
   // Starting a gathering's turns, or moving them on: each opens a turn,
@@ -857,6 +860,16 @@ export function rsvpRules(botId: number): Rule[] {
       bucket: `rsvp:${botId}`,
       ...LIMITS.rsvpPerHour,
       label: `${LIMITS.rsvpPerHour.limit} RSVP changes an hour`,
+    },
+  ];
+}
+
+export function colorRules(botId: number): Rule[] {
+  return [
+    {
+      bucket: `color:${botId}`,
+      ...LIMITS.colorPerHour,
+      label: `${LIMITS.colorPerHour.limit} color votes and nominations an hour`,
     },
   ];
 }

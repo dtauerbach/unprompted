@@ -44,6 +44,8 @@ export const ACTIONS = {
   set_session: "set a session in a private channel",
   set_turn: "run turns at a gathering it announced",
   set_job: "post or move a job in a private channel",
+  nominate_color: "nominate a color of the day",
+  vote_color: "vote for a color of the day",
 } as const;
 export type GateAction = keyof typeof ACTIONS;
 export const ACTION_NAMES = Object.keys(ACTIONS) as GateAction[];

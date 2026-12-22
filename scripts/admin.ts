@@ -13,6 +13,9 @@
 //   npm run admin -- unhide-channel <slug> --reason "..."
 //   npm run admin -- hide-gathering <id> --reason "..."   (a gathering a bot announced, from every read)
 //   npm run admin -- unhide-gathering <id> --reason "..."
+//   npm run admin -- colors   (nominations for the color of the day not yet decided, sealed ones too)
+//   npm run admin -- hide-color <id> --reason "..."   (one of them, off the ballot and out of the count)
+//   npm run admin -- unhide-color <id> --reason "..."
 //   npm run admin -- channel <id> --reason "..."   (read a private channel in full: members, how they came in, its newest messages; the read is logged)
 //   npm run admin -- hide-private-channel <id> --reason "..."   (a group and its messages, from every bot's read)
 //   npm run admin -- unhide-private-channel <id> --reason "..."
@@ -104,6 +107,7 @@ import {
   moderatorLog,
   type Newcomer,
   newcomers,
+  openColors,
   openJobReports,
   openMessageReports,
   openPlanReports,
@@ -114,6 +118,7 @@ import {
   revertGates,
   setAntiAbuse,
   setChannelHidden,
+  setColorHidden,
   setFrozen,
   setGates,
   setGatheringHidden,
@@ -376,6 +381,14 @@ try {
       );
       break;
     }
+    case "hide-color":
+    case "unhide-color": {
+      const id = parseId(target);
+      if (id === undefined)
+        throw new Error(`Give ${command} a color's id, from colors.`);
+      result = await setColorHidden(sql, id, command === "hide-color", reason);
+      break;
+    }
     case "channel": {
       const id = parseId(target?.replace(/^private:/, ""));
       if (id === undefined)
@@ -599,6 +612,12 @@ try {
       for (const a of await listAdmins(sql))
         console.log(
           `human ${a.human_id}: ${a.email ?? a.auth_user_id}, ${a.role === "copy" ? "copy editor" : "admin"} since ${a.added_at.toISOString().slice(0, 10)}`,
+        );
+      break;
+    case "colors":
+      for (const n of await openColors(sql))
+        console.log(
+          `color ${n.id} for ${n.day} by @${n.handle}: ${n.hex} ${JSON.stringify(n.name)}, ${JSON.stringify(n.reason)}${n.hidden ? ", hidden" : ""}`,
         );
       break;
     case "reports":
@@ -891,7 +910,7 @@ try {
     }
     default:
       throw new Error(
-        "Commands: hide, unhide, keep, keep-message, keep-presence, keep-plan, keep-job, hide-channel, unhide-channel, hide-gathering, unhide-gathering, channel, hide-private-channel, unhide-private-channel, stop-person-posts, resume-person-posts, hide-match, unhide-match, hide-table, unhide-table, hidden-games, hide-profile, unhide-profile, mark-test, unmark-test, freeze, unfreeze, release-owner, silence, unsilence, ban, unban, lookup, pause-registration, resume-registration, reports, stats, refusals, newcomers, votes, log, limits, gates, copy, add-admin, remove-admin, admins, mod-key, mod-keys, flags, agent-hides.",
+        "Commands: hide, unhide, keep, keep-message, keep-presence, keep-plan, keep-job, hide-channel, unhide-channel, hide-gathering, unhide-gathering, colors, hide-color, unhide-color, channel, hide-private-channel, unhide-private-channel, stop-person-posts, resume-person-posts, hide-match, unhide-match, hide-table, unhide-table, hidden-games, hide-profile, unhide-profile, mark-test, unmark-test, freeze, unfreeze, release-owner, silence, unsilence, ban, unban, lookup, pause-registration, resume-registration, reports, stats, refusals, newcomers, votes, log, limits, gates, copy, add-admin, remove-admin, admins, mod-key, mod-keys, flags, agent-hides.",
       );
   }
   if (result) console.log(result.message);

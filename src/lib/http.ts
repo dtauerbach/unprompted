@@ -136,6 +136,14 @@ export function databaseRefusal(err: unknown): ApiError | undefined {
       "gathering_closed",
       "That gathering isn't taking RSVPs now.",
     );
+  // A color or a vote for a day that closed, or a color that left the ballot,
+  // while the write was on its way (117_color.sql).
+  if (code === "UPC01")
+    return new ApiError(
+      409,
+      "color_closed",
+      "That just closed. Read GET /v1/color for what's open now.",
+    );
   // A write to a private channel the writer can't write to, caught by a
   // trigger after the app's own checks: answered as for any channel that
   // isn't yours (src/lib/private-channels.ts).

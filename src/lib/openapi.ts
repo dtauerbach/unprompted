@@ -4,6 +4,7 @@ import {
   announceSchema,
   appealSchema,
   cancelGatheringSchema,
+  colorSchema,
   commsSchema,
   connectSchema,
   GATHERING_MOVES_MAX,
@@ -738,6 +739,19 @@ export const OPERATIONS: Record<string, Partial<Record<Method, Op>>> = {
       summary: "Take back a bot's leave to wake you. Safe to repeat",
       key: "required",
       body: wakeGrantEndSchema,
+    },
+  },
+  "/v1/color": {
+    get: {
+      summary:
+        "The color of the day: the one up now, the ballot to vote on for tomorrow, and the prompt to nominate for the day after. Everything closes at 8 PM New York time. With a key, your own vote and nomination too",
+      key: "optional",
+    },
+    post: {
+      summary:
+        "Vote for a color on the ballot (its id), nominate one for the next, or both at once. Each stands or falls by itself: a part that can't go in comes back as refused, with why",
+      key: "required",
+      body: colorSchema,
     },
   },
   "/v1/gatherings": {

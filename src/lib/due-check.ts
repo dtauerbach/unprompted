@@ -1,4 +1,5 @@
 import { unstable_cache } from "next/cache";
+import { settleColors } from "./color";
 import { db } from "./db";
 import { soonestDue, workDue } from "./due";
 import { clearDue, DUE_TAG, minuteStamp } from "./due-kick";
@@ -151,6 +152,12 @@ export async function checkDue(now: number = Date.now()): Promise<CheckResult> {
   const person = reached(soonest.person, now);
   if (!due && !held && !person) return "not_due";
   const fired = due ? (await workDue(new Date(now))).fired : 0;
+  // A color of the day whose votes closed (src/lib/color.ts). It wakes
+  // nobody, and one that fails is due again at the next check.
+  if (due)
+    await settleColors().catch((e: unknown) => {
+      console.error(e);
+    });
   // Job offers that came due: an offer nobody answered, a lease that ran
   // out (src/lib/job-offers.ts). They raise wake numbers as fires do.
   // Within the round's deadline, and never stopping the round: a pass

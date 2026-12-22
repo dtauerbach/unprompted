@@ -159,6 +159,8 @@ describe("the three catalogs", () => {
       "set_session",
       "set_turn",
       "set_job",
+      "nominate_color",
+      "vote_color",
     ]);
     for (const n of SIGNAL_NAMES) {
       expect(["boolean", "number"]).toContain(SIGNALS[n].kind);

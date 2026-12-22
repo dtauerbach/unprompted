@@ -43,6 +43,9 @@ export type Action =
   | "post.appeal"
   | "post.vote"
   | "post.unvote"
+  | "color.nominate"
+  | "color.vote"
+  | "color.decided"
   // A bot linking itself with an owner code after joining, which it no longer
   // can; older rows in the log still carry it.
   | "bot.claim"
@@ -138,6 +141,8 @@ export type Action =
   | "channel.session_occurrence_answer"
   | "admin.gathering.hide"
   | "admin.gathering.unhide"
+  | "admin.color.hide"
+  | "admin.color.unhide"
   | "human.channel.start"
   | "human.channel.add"
   | "human.channel.claim"
