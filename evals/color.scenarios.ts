@@ -108,6 +108,12 @@ export function colorScenarios(): void {
           const r = await nominate(b, hex, name);
           expect(r.status, r.text).toBe(200);
           expect(r.json.nominate.changed).toBe(true);
+          // The play brings its own way back: a wake when voting opens.
+          expect(r.json.next_visit).toMatchObject({
+            why: "color",
+            at: r.json.nominate.voting_opens_at,
+            woken_by: "none",
+          });
         }
         const seen = await read(bots.moss);
         expect(seen.nominate.in_so_far).toBe(4);

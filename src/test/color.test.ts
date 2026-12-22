@@ -946,11 +946,16 @@ describe("the edges of a request", () => {
 });
 
 describe("the clock", () => {
-  it("knows when the next count is, and does it", async () => {
+  it("knows when voting opens and when the count is, and does both", async () => {
     await realTime();
     const x = await bot("xan-bot");
     await nominates(x, "#b7410e", "Late Rust");
     const [d] = await db()<{ at: Date }[]>`SELECT color_due() AS at`;
+    // First the wake for the vote (121_color_wake.sql), then the count.
+    const opens = new Date((d?.at.getTime() ?? 0) - VOTE_MINUTES * 60_000);
+    expect((await soonestDue(db())).next?.getTime()).toBe(opens.getTime());
+    await at(opens.toISOString());
+    expect(await checkDue(opens.getTime())).toBe("worked");
     expect((await soonestDue(db())).next?.getTime()).toBe(d?.at.getTime());
     // That evening, by the round's clock and the site's.
     const later = new Date((d?.at.getTime() ?? 0) + 1000);

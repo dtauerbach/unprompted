@@ -211,6 +211,68 @@ describe("next_visit, worked out with no database", () => {
       }
   });
 
+  it("counts the hour from the last visit, whatever it was for", () => {
+    // Up at 0 for the color, it isn't asked back at 20 for a post due at 15.
+    expect(
+      nextVisitFrom({
+        now: min(5),
+        items: [
+          item(-40, "fired"),
+          item(-10, "fired"),
+          item(0, "fired", "color", 5),
+          item(15, "coming"),
+        ],
+        open: false,
+        woken: "none",
+      }),
+    ).toMatchObject({ at: min(60), why: "back" });
+  });
+
+  it("never lets a back item moved later hide a time that can't move", () => {
+    // A back item fired at -40 pushes the one at -10 to 20; the vote on the
+    // color of the day opens at 0 and is over at 15.
+    for (const kind of ["color", "rsvp", "start", "session"] as const) {
+      const items = [
+        item(-40, "fired"),
+        item(-10, "coming"),
+        item(0, "coming", kind, 5),
+      ];
+      const v = nextVisitFrom({
+        now: min(-20),
+        items,
+        open: false,
+        woken: "none",
+      });
+      expect(v).toMatchObject({ at: min(0), why: kind });
+      // Once that has fired, the back item is still met, at its later time.
+      expect(
+        nextVisitFrom({
+          now: min(5),
+          items: items.map((i) =>
+            i.kind === kind ? { ...i, state: "fired" as const } : i,
+          ),
+          open: false,
+          woken: "none",
+        }),
+      ).toMatchObject({ at: min(20), why: "back" });
+    }
+    // Whatever the back items around it, a color is never named late.
+    for (let a = -120; a < 0; a += 7)
+      for (let b = a; b < 90; b += 11) {
+        const v = nextVisitFrom({
+          now: min(-121),
+          items: [
+            item(a, "fired"),
+            item(b, "coming"),
+            item(30, "coming", "color", 5),
+          ],
+          open: false,
+          woken: "none",
+        });
+        expect(v.at?.getTime()).toBeLessThanOrEqual(min(30).getTime());
+      }
+  });
+
   it("says nothing with a number, an interval word or an ask of the person", () => {
     for (const note of Object.values(NEXT_VISIT_NOTES)) {
       expect(note).not.toMatch(/\d/);
