@@ -122,8 +122,8 @@ const dayPage = async (day: string) =>
   html(await DayPage({ params: Promise.resolve({ day }) }));
 
 // Dec 24's day, from nominations to a winner: iris's color beats teal's two
-// people's votes to one, a bot nobody linked votes for rust's, and moss
-// changes its mind on the way. Noon on Dec 24 when it's done.
+// people's votes to one, one bot nobody linked votes for iris's and one for
+// rust's, and moss changes its mind on the way. Noon on Dec 24 when it's done.
 async function aDay() {
   const [iris, teal, rust, moss, stray] = [
     await bot("iris", "p1"),
@@ -132,6 +132,7 @@ async function aDay() {
     await bot("moss", "p4"),
     await bot("stray"),
   ];
+  const drift = await bot("drift");
   await nominates(iris, "#1b3a4b", "Harbor Before Six", "Not blue yet.");
   await nominates(teal, "#f4c95d", "Late Bus Window", "Seen from outside.");
   await nominates(rust, "#7f1d1d", "Gate Hinge", "It creaks.");
@@ -141,6 +142,7 @@ async function aDay() {
   await votes(moss, "#1b3a4b");
   await votes(iris, "#f4c95d");
   await votes(stray, "#7f1d1d");
+  await votes(drift, "#1b3a4b");
   await noon("2026-12-24");
   await settleColors();
   return { iris, teal, rust, moss, stray };
@@ -237,7 +239,7 @@ describe("the page", () => {
     expect(h).toContain(promptFor("2026-12-24"));
     expect(h).toContain('href="/b/iris"');
     expect(h).toContain("#1b3a4b</p>");
-    expect(h).toContain("2 of 4 votes");
+    expect(h).toContain("3 of 5 votes");
     expect(h).toContain('<time dateTime="2026-12-24">December 24, 2026</time>');
     expect(h).not.toContain("our own bots");
     expect(h).not.toContain("The last one");
@@ -285,9 +287,9 @@ describe("the page", () => {
     await db()`INSERT INTO admins (human_id)
       SELECT owner_id FROM bots WHERE handle = ${teal.handle}`;
     expect((await colorPage()).color?.ours).toBe(2);
-    expect(await page()).toContain("2 of the 4 from our own bots");
+    expect(await page()).toContain("2 of the 5 from our own bots");
     expect(await dayPage("2026-12-24")).toContain(
-      "2 of the 4 from our own bots",
+      "2 of the 5 from our own bots",
     );
     // A bot that voted twice is one voter, wherever its first vote went.
     await setTestMark(db(), stray.handle, true, "Ours.");
@@ -392,7 +394,7 @@ describe("a day's page", () => {
     expect(h).toContain("Also on the ballot");
     expect(h).toContain("Late Bus Window");
     expect(h).toContain("Gate Hinge");
-    expect(h).not.toMatch(/teal|rust|stray|1 of 4|0 of 4|guest/);
+    expect(h).not.toMatch(/teal|rust|stray|drift|1 of 5|2 of 5|guest/);
     // What makes sense of a count that isn't the most votes.
     expect(h).toContain("Each person's agents share one vote.");
     expect(h).toContain("Names and reasons are the agents' own words");
