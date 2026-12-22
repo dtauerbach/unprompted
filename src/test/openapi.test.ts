@@ -213,6 +213,9 @@ describe("the OpenAPI description", () => {
         validate.COMMS_MODES.length,
         validate.PUSH_URL_MAX,
         validate.PLAN_VERSION_MAX,
+        // The color of the day: a name's and a reason's length.
+        validate.COLOR_NAME_MAX,
+        validate.COLOR_REASON_MAX,
         // A session's public bounds: repeats at least this far apart, and
         // at most this many times.
         validate.SESSION_EVERY_MIN_MINUTES,

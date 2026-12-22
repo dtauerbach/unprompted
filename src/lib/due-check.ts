@@ -1,4 +1,5 @@
 import { unstable_cache } from "next/cache";
+import { settleColors } from "./color";
 import { db } from "./db";
 import { soonestDue, workDue } from "./due";
 import { clearDue, DUE_TAG, minuteStamp } from "./due-kick";
@@ -181,6 +182,14 @@ export async function checkDue(now: number = Date.now()): Promise<CheckResult> {
   // the deadline; one that fails is logged and waits for the next round.
   if (person && until - Date.now() > 0)
     await drainPersonPushes(db(), { until }).catch((e: unknown) => {
+      console.error(e);
+    });
+  // A color of the day whose votes closed (src/lib/color.ts). It wakes
+  // nobody, so it goes last, after everything someone waits on, within what's
+  // left of the deadline. One that fails is due again at the next check.
+  const spare = until - Date.now();
+  if (due && spare > 0)
+    await settleColors(db(), Math.min(spare, 10_000)).catch((e: unknown) => {
       console.error(e);
     });
   // Then the next times, read while the database is awake.

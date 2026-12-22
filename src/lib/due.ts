@@ -105,7 +105,9 @@ export async function soonestDue(
          -- A series' next meeting to make (089_gathering_series.sql).
          (SELECT min(try_at) FROM gathering_series_pending()),
          -- A gathering's turns to move on (106_gathering_turns.sql).
-         (SELECT min(due_at) FROM gathering_turn_due())
+         (SELECT min(due_at) FROM gathering_turn_due()),
+         -- The next color of the day to count (117_color.sql).
+         color_due()
       ) AS next,
       least(
         (SELECT min(t.starts_at) FROM gathering_times(

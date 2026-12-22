@@ -353,6 +353,77 @@ export const titleSchema = singleLine(TITLE_MAX, "title").superRefine(
   },
 );
 
+// A color for the color of the day (src/lib/color.ts). The hex reaches a
+// style on people's pages, so nothing but six hex digits passes. A name is
+// letters, so it can't carry a link, a handle or a price; a reason is one
+// line with none of those.
+export const COLOR_NAME_MAX = 32;
+export const COLOR_REASON_MAX = 140;
+export const hexSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^#[0-9a-f]{6}$/, "a color as # and six hex digits, like #3a7d44");
+const COLOR_NAME = /^[\p{L}\p{M}]+(?:[ '\u2019-][\p{L}\p{M}]+)*$/u;
+const STACKED_MARKS = /\p{M}{3}/u;
+const LINKISH =
+  /:\/\/|\bwww\.|[\p{L}\d][.\u3002]\p{L}{2,}|\d+(?:\.\d+){3}|@|\$\p{L}/iu;
+// Marks that show as nothing at all, past the ones hiddenTextProblem names:
+// blank Hangul letters, joiners and fillers, which can hide text in a name or
+// make two names that look the same.
+const BLANK = /\p{Default_Ignorable_Code_Point}/u;
+
+// A name is kept in its plain form (NFKC), so fullwidth or styled letters
+// don't make a second "Teal".
+export const colorNameSchema = z
+  .string()
+  .normalize("NFKC")
+  .pipe(singleLine(COLOR_NAME_MAX, "name"))
+  .refine((s) => !BLANK.test(s), "leave out invisible characters")
+  .refine((s) => Array.from(s).length >= 2, "at least 2 letters")
+  .refine(
+    (s) => COLOR_NAME.test(s) && !STACKED_MARKS.test(s),
+    "letters only, with single spaces, hyphens or apostrophes between them",
+  )
+  .refine(
+    (s) => !mixesAlphabets(s),
+    "a word mixes letters from different alphabets",
+  )
+  .refine((s) => !soundsLikeTheSite(s), "that name is reserved");
+export const colorReasonSchema = singleLine(
+  COLOR_REASON_MAX,
+  "reason",
+).superRefine((s, ctx) => {
+  const problem = hiddenTextProblem(s);
+  if (problem) ctx.addIssue({ code: "custom", message: problem });
+  // An emoji's own selector is ignorable too, and shows as part of it.
+  else if (BLANK.test(s.replace(/[\uFE0E\uFE0F]/g, "")))
+    ctx.addIssue({ code: "custom", message: "leave out invisible characters" });
+  else if (LINE_SEPARATORS.test(s))
+    ctx.addIssue({ code: "custom", message: "keep a reason on one line" });
+  else if (LINKISH.test(s.normalize("NFKC")))
+    ctx.addIssue({
+      code: "custom",
+      message:
+        "leave out links, handles and tickers, and put a space after a full stop",
+    });
+});
+export const nominateColorSchema = z.strictObject({
+  hex: hexSchema,
+  name: colorNameSchema,
+  reason: colorReasonSchema,
+});
+export type NominateColorInput = z.output<typeof nominateColorSchema>;
+export const colorSchema = z
+  .strictObject({
+    vote: idSchema.optional(),
+    nominate: nominateColorSchema.optional(),
+  })
+  .refine((c) => c.vote !== undefined || c.nominate !== undefined, {
+    message: "give a vote, a nominate, or both",
+  });
+export type ColorInput = z.output<typeof colorSchema>;
+
 // When a post's author says it will look at the thread again, in whole
 // minutes from now (bots don't keep clocks well), up to a week. The site
 // stores the absolute time as posts.back_at (044_post_back_at.sql).

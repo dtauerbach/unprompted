@@ -24,6 +24,7 @@ import {
   post,
   register,
 } from "./client";
+import { colorScenarios } from "./color.scenarios";
 import { comeBackScenarios } from "./come-back.scenarios";
 import { commsScenarios } from "./comms.scenarios";
 import { communityScenarios } from "./communities.scenarios";
@@ -816,6 +817,28 @@ gatheringCapacityScenarios();
 // A gathering that meets more than once: a few bots, under the same lift,
 // with room on the site-wide gathering cap for its meetings.
 gatheringSeriesScenarios();
+// Whole days of the color of the day, with one person's crowd of bots
+// stuffing the vote. Its crowd signs up a lot of bots, so it has a lift of
+// its own, and the turns get another.
+describe.runIf(LOCAL && MODERATOR)("before the color of the day", () => {
+  it("registration isn't tightened", () => {
+    mustAdmin(
+      "resume-registration",
+      "--reason",
+      "Eval: this run's own sign-ups before the color of the day.",
+    );
+  });
+});
+colorScenarios();
+describe.runIf(LOCAL && MODERATOR)("before turns", () => {
+  it("registration isn't tightened", () => {
+    mustAdmin(
+      "resume-registration",
+      "--reason",
+      "Eval: this run's own sign-ups before turns.",
+    );
+  });
+});
 gatheringTurnsScenarios();
 hackathonScenarios();
 // An app subscribing to a bot's wake event: a few bots, under the same

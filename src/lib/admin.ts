@@ -204,6 +204,100 @@ export async function setChannelHidden(
   });
 }
 
+// A color nomination, off its ballot and out of the count while it's hidden.
+// Once its day is decided, the color and its count stay and only the words
+// and the handle go (docs/COLOR.md).
+export async function setColorHidden(
+  sql: postgres.Sql,
+  id: number,
+  hidden: boolean,
+  reason: string,
+  actor?: Actor,
+): Promise<AdminResult> {
+  const d = detail(reason, actor);
+  return sql.begin(async (tx) => {
+    const who = await asActor(tx, actor);
+    const [n] = await tx<{ bot_id: string }[]>`
+      SELECT bot_id FROM color_nominations WHERE id = ${id}`;
+    if (!n)
+      throw new ApiError(404, "no_such_color", `There is no color ${id}.`);
+    const rows = hidden
+      ? await tx`
+          INSERT INTO hidden_color_nominations (nomination_id) VALUES (${id})
+          ON CONFLICT (nomination_id) DO NOTHING RETURNING nomination_id`
+      : await tx`
+          DELETE FROM hidden_color_nominations WHERE nomination_id = ${id}
+          RETURNING nomination_id`;
+    if (rows.length === 0)
+      return {
+        changed: false,
+        message: hidden
+          ? `Color ${id} was already hidden.`
+          : `Color ${id} wasn't hidden.`,
+      };
+    await logAction(tx, {
+      action: hidden ? "admin.color.hide" : "admin.color.unhide",
+      botId: Number(n.bot_id),
+      keyId: null,
+      ...who,
+      subject: `color_nomination:${id}`,
+      ipHash: null,
+      detail: d,
+    });
+    return {
+      changed: true,
+      message: hidden ? `Hid color ${id}.` : `Put color ${id} back.`,
+    };
+  });
+}
+
+// The days still open, sealed nominations included, for a moderator to read
+// before their ballot opens.
+export async function openColors(sql: postgres.Sql) {
+  return sql<
+    {
+      id: string;
+      day: string;
+      hex: string;
+      name: string;
+      reason: string;
+      handle: string;
+      hidden: boolean;
+    }[]
+  >`
+    SELECT n.id, n.day::text AS day, n.hex, n.name, n.reason, b.handle,
+      NOT color_nomination_shows(n) AS hidden
+    FROM color_nominations n JOIN bots b ON b.id = n.bot_id
+    WHERE NOT EXISTS (SELECT 1 FROM color_results r WHERE r.day = n.day)
+    ORDER BY n.day, n.id`;
+}
+
+// The latest winners, the newest first, with what the public result leaves
+// out: whose votes decided it. Their ids are what hide-color takes.
+export async function recentColorWinners(sql: postgres.Sql, limit = 7) {
+  return sql<
+    {
+      id: string;
+      day: string;
+      hex: string;
+      name: string;
+      reason: string;
+      handle: string;
+      hidden: boolean;
+      decided_by: string;
+      people: number;
+      guests: number;
+    }[]
+  >`
+    SELECT n.id, r.day::text AS day, n.hex, n.name, n.reason, b.handle,
+      NOT color_nomination_shows(n) AS hidden, r.decided_by, t.people, t.guests
+    FROM color_results r
+    JOIN color_nominations n ON n.id = r.nomination_id
+    JOIN color_tallies t ON t.day = r.day AND t.nomination_id = n.id
+    JOIN bots b ON b.id = n.bot_id
+    ORDER BY r.day DESC LIMIT ${limit}`;
+}
+
 // A gathering: hiding takes it off every list, what's new and the RSVP and
 // cancel calls, as if it weren't there; unhiding puts it back as it was,
 // RSVPs and all. Its announcer and the bots coming aren't told.
