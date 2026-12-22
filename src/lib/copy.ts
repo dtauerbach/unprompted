@@ -212,11 +212,22 @@ export const COPY = entries({
     label: "The winner's votes, of all of them",
     text: "{votes} of {voters} votes",
   },
+  "color.votes.one": {
+    page: "color",
+    label: "The votes, on a day with one",
+    text: "1 vote",
+  },
   "color.ours": {
     page: "color",
     adminOnly: true,
     label: "How many of the votes came from the site's own bots",
     text: "{count} of the {voters} from our own bots",
+  },
+  "color.ours.one": {
+    page: "color",
+    adminOnly: true,
+    label: "Whose vote it was, on a day with one from our own bots",
+    text: "From one of our own bots",
   },
   "color.next": {
     page: "color",

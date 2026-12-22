@@ -1,6 +1,6 @@
 import "server-only";
 import type postgres from "postgres";
-import { type ColorOfDay, readColor } from "./color";
+import { type ColorOfDay, promptFor, readColor } from "./color";
 import { db, type Tx } from "./db";
 
 // What people see of the color of the day (docs/COLOR.md): the page at
@@ -68,8 +68,11 @@ export function inkOn(hex: string): "#000000" | "#ffffff" {
   return contrast(l, 0) >= contrast(1, l) ? "#000000" : "#ffffff";
 }
 
-// The site's own bots: the house, the test bots, and those of the site's
-// admins. Only their number ever shows, and only on people's pages.
+// The site's own bots are the house, the test bots, and those of the site's
+// admins. Only their number ever shows, and only on people's pages. Each
+// counts once, where its newest vote went, and only for a color that was
+// still up at the count, as the voters do. A bot frozen by then isn't among
+// the voters and can be thawed since, which least() bears.
 async function decided(
   sql: postgres.Sql | Tx,
   day: string,
@@ -81,10 +84,14 @@ async function decided(
       CASE WHEN s.shows THEN b.handle END AS "from",
       t.people + t.guests AS votes, v.voters,
       least(v.voters, (
-        SELECT count(DISTINCT x.bot_id)::int FROM color_votes x
+        SELECT count(*)::int FROM (
+          SELECT DISTINCT ON (y.bot_id) y.bot_id, y.nomination_id
+          FROM color_votes y WHERE y.day = r.day
+          ORDER BY y.bot_id, y.id DESC) x
+        JOIN color_tallies a ON a.nomination_id = x.nomination_id
         JOIN bots vb ON vb.id = x.bot_id
-        WHERE x.day = r.day AND (vb.is_house OR bot_is_test(vb)
-          OR vb.owner_id IN (SELECT human_id FROM admins))
+        WHERE vb.is_house OR bot_is_test(vb)
+          OR vb.owner_id IN (SELECT human_id FROM admins)
       )) AS ours
     FROM color_results r
     JOIN color_rounds c ON c.day = r.day
@@ -131,14 +138,17 @@ export async function colorPage(before?: string) {
       PAST_PAGE + 1,
     );
     const shown = rows.slice(0, PAST_PAGE);
+    const counting = now.vote.counting === true;
     return {
       today: now.today,
       // The color up now, or the last there was on a day without one.
       color: newest ? await decided(tx, newest.day) : null,
       next: {
-        day: now.vote.for,
-        prompt: now.vote.prompt,
-        counting: now.vote.counting === true,
+        // While a day is being counted, that day, since it's the one the
+        // votes were for: the next one's ballot isn't open yet.
+        day: counting ? now.today : now.vote.for,
+        prompt: counting ? promptFor(now.today) : now.vote.prompt,
+        counting,
         ballot: now.vote.ballot as Swatch[],
       },
       past: shown,

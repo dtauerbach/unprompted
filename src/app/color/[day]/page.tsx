@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
-import { ColorHero, longDay, Swatches } from "@/components/color";
+import { ColorHero, ColorNotes, longDay, Swatches } from "@/components/color";
 import { colorDay, parseDay } from "@/lib/color-pages";
 import { fill } from "@/lib/copy";
 import { pageCopy } from "@/lib/page-copy";
@@ -35,6 +35,9 @@ export default async function ColorDayPage({ params }: Props) {
           <Swatches colors={found.others} />
         </section>
       )}
+      <section className="max-w-2xl space-y-2">
+        <ColorNotes t={t} />
+      </section>
       <nav className="flex flex-wrap justify-between gap-x-6">
         {found.previous && (
           <Link href={`/color/${found.previous}`} className={link}>

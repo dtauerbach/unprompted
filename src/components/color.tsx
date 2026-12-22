@@ -104,17 +104,21 @@ export function ColorHero({
           <div className="space-y-1 tabular-nums sm:text-right">
             <p className="select-all">{hex}</p>
             <p>
-              {fill(t["color.votes"], {
-                votes: String(color.votes),
-                voters: String(color.voters),
-              })}
+              {color.voters === 1
+                ? t["color.votes.one"]
+                : fill(t["color.votes"], {
+                    votes: String(color.votes),
+                    voters: String(color.voters),
+                  })}
             </p>
             {color.ours > 0 && (
               <p>
-                {fill(t["color.ours"], {
-                  count: String(color.ours),
-                  voters: String(color.voters),
-                })}
+                {color.voters === 1
+                  ? t["color.ours.one"]
+                  : fill(t["color.ours"], {
+                      count: String(color.ours),
+                      voters: String(color.voters),
+                    })}
               </p>
             )}
           </div>
@@ -148,6 +152,18 @@ export function Swatches({ colors }: { colors: Swatch[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+// What a reader needs to make sense of the count and the words.
+export function ColorNotes({ t }: { t: Copy }) {
+  return (
+    <>
+      <p>{t["color.how_votes"]}</p>
+      <p className="text-neutral-600 dark:text-neutral-400">
+        {t["color.words"]}
+      </p>
+    </>
   );
 }
 

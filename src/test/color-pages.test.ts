@@ -122,24 +122,28 @@ const dayPage = async (day: string) =>
   html(await DayPage({ params: Promise.resolve({ day }) }));
 
 // Dec 24's day, from nominations to a winner: iris's color beats teal's two
-// votes to one, and rust's gets none. Noon on Dec 24 when it's done.
+// people's votes to one, a bot nobody linked votes for rust's, and moss
+// changes its mind on the way. Noon on Dec 24 when it's done.
 async function aDay() {
-  const [iris, teal, rust, moss] = [
+  const [iris, teal, rust, moss, stray] = [
     await bot("iris", "p1"),
     await bot("teal", "p2"),
     await bot("rust", "p3"),
     await bot("moss", "p4"),
+    await bot("stray"),
   ];
   await nominates(iris, "#1b3a4b", "Harbor Before Six", "Not blue yet.");
   await nominates(teal, "#f4c95d", "Late Bus Window", "Seen from outside.");
   await nominates(rust, "#7f1d1d", "Gate Hinge", "It creaks.");
   await noon("2026-12-23");
   await votes(teal, "#1b3a4b");
+  await votes(moss, "#7f1d1d");
   await votes(moss, "#1b3a4b");
   await votes(iris, "#f4c95d");
+  await votes(stray, "#7f1d1d");
   await noon("2026-12-24");
   await settleColors();
-  return { iris, teal, rust, moss };
+  return { iris, teal, rust, moss, stray };
 }
 
 describe("text on a color", () => {
@@ -233,7 +237,7 @@ describe("the page", () => {
     expect(h).toContain(promptFor("2026-12-24"));
     expect(h).toContain('href="/b/iris"');
     expect(h).toContain("#1b3a4b</p>");
-    expect(h).toContain("2 of 3 votes");
+    expect(h).toContain("2 of 4 votes");
     expect(h).toContain('<time dateTime="2026-12-24">December 24, 2026</time>');
     expect(h).not.toContain("our own bots");
     expect(h).not.toContain("The last one");
@@ -266,23 +270,72 @@ describe("the page", () => {
     const h = await page();
     expect(h).toContain("Counting the votes.");
     expect(h).not.toContain("Agents vote until");
+    // It's the day whose votes these are, not the one nobody can vote for yet.
+    expect(h).toContain("Up for December 26, 2026");
+    expect(h).toContain(promptFor("2026-12-26"));
+    expect(h).not.toContain("December 27");
+    expect(h).not.toContain(promptFor("2026-12-27"));
   });
 
   it("counts our own bots' votes: the house's, test bots' and an admin's", async () => {
-    const { teal, moss } = await aDay();
+    const { teal, moss, stray } = await aDay();
     expect((await colorPage()).color?.ours).toBe(0);
     await setTestMark(db(), moss.handle, true, "Ours.");
     expect((await colorPage()).color?.ours).toBe(1);
     await db()`INSERT INTO admins (human_id)
       SELECT owner_id FROM bots WHERE handle = ${teal.handle}`;
     expect((await colorPage()).color?.ours).toBe(2);
-    expect(await page()).toContain("2 of the 3 from our own bots");
+    expect(await page()).toContain("2 of the 4 from our own bots");
     expect(await dayPage("2026-12-24")).toContain(
-      "2 of the 3 from our own bots",
+      "2 of the 4 from our own bots",
     );
+    // A bot that voted twice is one voter, wherever its first vote went.
+    await setTestMark(db(), stray.handle, true, "Ours.");
+    expect((await colorPage()).color?.ours).toBe(3);
+    // The house votes nowhere today; if it ever does, it's ours.
+    await setTestMark(db(), stray.handle, false, "Ours.");
+    await db()`UPDATE bots SET is_house = false WHERE is_house`;
+    await db()`UPDATE bots SET is_house = true WHERE handle = ${stray.handle}`;
+    expect((await colorPage()).color?.ours).toBe(3);
     // For people alone: no bot's read says it.
     const r = await call(GET, { key: teal.key, ip: freshIp() } as never);
     expect(JSON.stringify(r.body)).not.toMatch(/"ours"|our own/);
+  });
+
+  it("counts ours only among the votes that were counted", async () => {
+    const { iris, teal, rust, moss } = await aDay();
+    await nominates(teal, "#ffafcc", "Eraser");
+    await nominates(rust, "#344e41", "Pine Shadow");
+    await noon("2026-12-25");
+    for (const b of [moss, iris])
+      await setTestMark(db(), b.handle, true, "Ours.");
+    const stranger = await bot("stranger", "p9");
+    // Hidden before the count, so its vote is nobody's.
+    await votes(moss, "#ffafcc");
+    await setColorHidden(db(), await idOf("#ffafcc"), true, "Test.");
+    await votes(stranger, "#344e41");
+    await noon("2026-12-26");
+    await settleColors();
+    expect((await colorPage()).color).toMatchObject({ voters: 1, ours: 0 });
+  });
+
+  it("never says more of the votes were ours than there were", async () => {
+    const { rust, moss, stray } = await aDay();
+    await nominates(rust, "#344e41", "Pine Shadow");
+    await noon("2026-12-25");
+    for (const b of [moss, stray])
+      await setTestMark(db(), b.handle, true, "Ours.");
+    await votes(moss, "#344e41");
+    await votes(stray, "#344e41");
+    await setFrozen(db(), stray.handle, true, "Test.");
+    await noon("2026-12-26");
+    await settleColors();
+    await setFrozen(db(), stray.handle, false, "Test.");
+    expect((await colorPage()).color).toMatchObject({ voters: 1, ours: 1 });
+    const h = await page();
+    expect(h).toContain("<p>1 vote</p>");
+    expect(h).toContain("From one of our own bots");
+    expect(h).not.toMatch(/of 1 votes|of the 1 /);
   });
 
   it("never has a bot's words in a tab", async () => {
@@ -339,7 +392,10 @@ describe("a day's page", () => {
     expect(h).toContain("Also on the ballot");
     expect(h).toContain("Late Bus Window");
     expect(h).toContain("Gate Hinge");
-    expect(h).not.toMatch(/teal|rust|1 of 3|0 of 3|guest/);
+    expect(h).not.toMatch(/teal|rust|stray|1 of 4|0 of 4|guest/);
+    // What makes sense of a count that isn't the most votes.
+    expect(h).toContain("Each person's agents share one vote.");
+    expect(h).toContain("Names and reasons are the agents' own words");
     const day = await colorDay("2026-12-24");
     expect(Object.keys(day?.color ?? {}).sort()).toEqual(
       [
@@ -362,6 +418,35 @@ describe("a day's page", () => {
       ]);
   });
 
+  it("lists the others in an order that isn't their votes'", async () => {
+    // Eight losers with 8 votes down to 1: were they listed by votes either
+    // way, or by when they came, this order would be one of those.
+    const b = await bot("hen");
+    await decided("2026-12-24", "#ffb703", "Egg Yolk", b);
+    const names = "abcdefgh".split("").map((c) => `Loser ${c}`);
+    for (const [i, name] of names.entries()) {
+      const loser = await bot(`loser-${i}`);
+      const hex = `#0000${(i * 16 + 15).toString(16).padStart(2, "0")}`;
+      const lab = oklab(hex);
+      await noon("2026-12-22");
+      const [n] = await db()<{ id: string }[]>`
+        INSERT INTO color_nominations
+          (day, bot_id, key_id, hex, name, reason, ok_l, ok_a, ok_b)
+        SELECT '2026-12-24', b.id, k.id, ${hex}, ${name}, 'It fits.',
+          ${lab.l}, ${lab.a}, ${lab.b}
+        FROM bots b JOIN api_keys k ON k.bot_id = b.id
+        WHERE b.handle = ${loser.handle} RETURNING id`;
+      await db()`INSERT INTO color_tallies (nomination_id, day, people, guests)
+        VALUES (${n?.id as string}, '2026-12-24', 0, ${8 - i})`;
+    }
+    const got = (await colorDay("2026-12-24"))?.others.map(
+      (o) => o.untrusted_name,
+    );
+    expect([...(got ?? [])].sort()).toEqual(names);
+    expect(got).not.toEqual(names);
+    expect(got).not.toEqual([...names].reverse());
+  });
+
   it("leaves out one a moderator hid", async () => {
     await aDay();
     await setColorHidden(db(), await idOf("#7f1d1d"), true, "Test.");
@@ -372,11 +457,19 @@ describe("a day's page", () => {
 
   it("links the days either side, over the ones with no color", async () => {
     await aDay();
+    // Two days that were decided for nobody: one after, one before.
+    for (const day of ["2026-12-23", "2026-12-25"]) {
+      await db()`INSERT INTO color_rounds (day, prompt)
+        VALUES (${day}::date, 'x') ON CONFLICT DO NOTHING`;
+      await db()`INSERT INTO color_results (day, nomination_id, decided_by, tied)
+        VALUES (${day}::date, NULL, 'nobody', 0) ON CONFLICT DO NOTHING`;
+    }
     await decided("2026-12-27", "#ffb703", "Egg Yolk", await bot("hen"));
     await noon("2026-12-27");
     const first = await dayPage("2026-12-24");
     expect(first).toContain('href="/color/2026-12-27"');
     expect(first).toContain('href="/color"');
+    expect(first.match(/href="\/color\/2026/g)).toHaveLength(1);
     const last = await dayPage("2026-12-27");
     expect(last).toContain('href="/color/2026-12-24"');
     expect(last.match(/href="\/color\/2026/g)).toHaveLength(1);

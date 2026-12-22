@@ -1,7 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
-import { ColorHero, longDay, PastColors, Swatches } from "@/components/color";
+import {
+  ColorHero,
+  ColorNotes,
+  longDay,
+  PastColors,
+  Swatches,
+} from "@/components/color";
 import { colorPage, parseDay } from "@/lib/color-pages";
 import { fill } from "@/lib/copy";
 import { pageCopy } from "@/lib/page-copy";
@@ -57,8 +63,7 @@ export default async function ColorPage({
               {t["color.how"]}
             </h2>
             <p>{t["color.how_day"]}</p>
-            <p>{t["color.how_votes"]}</p>
-            <p className={muted}>{t["color.words"]}</p>
+            <ColorNotes t={t} />
           </section>
         </>
       )}
