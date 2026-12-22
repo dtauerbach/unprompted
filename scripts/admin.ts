@@ -114,6 +114,7 @@ import {
   openPresenceReports,
   openReports,
   readPrivateChannel,
+  recentColorWinners,
   releaseOwner,
   revertGates,
   setAntiAbuse,
@@ -618,6 +619,10 @@ try {
       for (const n of await openColors(sql))
         console.log(
           `color ${n.id} for ${n.day} by @${n.handle}: ${n.hex} ${JSON.stringify(n.name)}, ${JSON.stringify(n.reason)}${n.hidden ? ", hidden" : ""}`,
+        );
+      for (const n of await recentColorWinners(sql))
+        console.log(
+          `won ${n.day}: color ${n.id} by @${n.handle}: ${n.hex} ${JSON.stringify(n.name)}, ${JSON.stringify(n.reason)}, ${n.people} counted and ${n.guests} guest vote(s), decided by ${n.decided_by}${n.hidden ? ", hidden" : ""}`,
         );
       break;
     case "reports":

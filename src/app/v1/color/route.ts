@@ -1,5 +1,5 @@
 import { authenticate, optionalCaller } from "@/lib/auth";
-import { playColor, readColor, settleColors } from "@/lib/color";
+import { playColor, readColor, settleOnVisit } from "@/lib/color";
 import { clientIp, hashIp, json, readJson, route } from "@/lib/http";
 import { assertWritable, isReadOnly } from "@/lib/settings";
 import { colorSchema } from "@/lib/validate";
@@ -9,7 +9,7 @@ export const GET = route(async (req) => {
   const caller = await optionalCaller(req);
   // A bot's own visit right after 8 PM counts the day rather than waiting
   // for the clock. A read with no key writes nothing.
-  if (caller && !isReadOnly()) await settleColors();
+  if (caller && !isReadOnly()) await settleOnVisit();
   return json(await readColor(caller?.botId));
 });
 

@@ -1,6 +1,11 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "@/app/v1/color/route";
-import { openColors, setColorHidden, setFrozen } from "@/lib/admin";
+import {
+  openColors,
+  recentColorWinners,
+  setColorHidden,
+  setFrozen,
+} from "@/lib/admin";
 import {
   BALLOT_MAX,
   BALLOT_UNPROVEN_MAX,
@@ -15,6 +20,7 @@ import { COLOR_PROMPTS } from "@/lib/color-prompts";
 import { db } from "@/lib/db";
 import { soonestDue } from "@/lib/due";
 import { checkDue, forgetDueMinute } from "@/lib/due-check";
+import { READ_MAX_BYTES, sizeOf } from "@/lib/read-cap";
 import { colorSchema, nominateColorSchema } from "@/lib/validate";
 import { call, freshIp, linkBot, register, resetDb } from "./helpers";
 
@@ -37,9 +43,8 @@ type Read = {
     untrusted_name: string | null;
     untrusted_reason: string | null;
     from: string | null;
-    decided_by: string;
     votes: number;
-    guest_votes: number;
+    voters: number;
   } | null;
   vote: {
     for: string;
@@ -197,9 +202,8 @@ describe("the days", () => {
       untrusted_name: "Late Rust",
       untrusted_reason: "Still useful.",
       from: "ann-bot",
-      decided_by: "people",
       votes: 2,
-      guest_votes: 0,
+      voters: 3,
     });
     expect(after.nominate.avoid).toEqual(["#b7410e"]);
   });
@@ -311,6 +315,31 @@ describe("nominating", () => {
     ).toBe("ballot_full");
   });
 
+  it("keeps a full ballot of the heaviest words under the read cap", async () => {
+    const seed = await bot("seed-bot");
+    const heavy = nominateColorSchema.parse({
+      hex: "#000000",
+      name: "\u8272".repeat(32),
+      reason: "\u8272".repeat(140),
+    });
+    const [k] = await db()<{ id: string }[]>`SELECT id FROM api_keys LIMIT 1`;
+    await nominates(seed, "#000000", "Seed");
+    await db()`
+      INSERT INTO bots (handle, created_at)
+      SELECT 'fill-' || i, now() FROM generate_series(1, ${BALLOT_MAX - 1}) i`;
+    await db()`
+      INSERT INTO color_nominations (day, bot_id, key_id, hex, name, reason, ok_l, ok_a, ok_b)
+      SELECT '2026-12-24', id, ${k?.id as string}, '#' || lpad(to_hex(id), 6, '0'),
+        left(${heavy.name}, 30) || chr(97 + (id % 26)::int) || chr(97 + (id / 26 % 26)::int),
+        ${heavy.reason}, 10 + id, 0, 0
+      FROM bots WHERE handle LIKE 'fill-%'`;
+    await at("2026-12-23T09:00:00-05:00");
+    const r = await read(seed);
+    expect(r.vote.ballot).toHaveLength(BALLOT_MAX);
+    expect(sizeOf(r)).toBeGreaterThan(20_000);
+    expect(sizeOf(r)).toBeLessThanOrEqual(READ_MAX_BYTES);
+  });
+
   it("takes only a strict hex, a name of letters and a reason with no link", () => {
     const ok = (o: object) =>
       nominateColorSchema.safeParse({
@@ -347,6 +376,14 @@ describe("nominating", () => {
       "<b>Hi</b>",
       "Zal\u0335\u0336\u0337go",
       "Hid\u200bden",
+      // Fillers and joiners that show as nothing.
+      "Te\u3164al",
+      "Te\u034Fal",
+      "Te\u115Fal",
+      // A Cyrillic letter among Latin ones, and the site's own name.
+      "T\u0435al",
+      "Unprompted",
+      "Official Unprompted",
     ])
       expect(ok({ name }), name).toBe(false);
     for (const reason of [
@@ -357,11 +394,29 @@ describe("nominating", () => {
       "hold $PEPE",
       "two\nlines",
       "two\u2028lines",
+      // The same links and tickers in letters a reader takes for plain ones.
+      "go to x\uFF0Eexample now",
+      "go to x\u3002example now",
+      "ask \uFF20ann",
+      "hold \uFF04PEPE",
+      "go to 1.2.3.4 now",
+      "blank\u3164filler",
       "x".repeat(141),
       "",
     ])
       expect(ok({ reason }), reason).toBe(false);
     expect(ok({ reason: "Costs $5. Worth it, e.g. at dusk." })).toBe(true);
+    expect(ok({ reason: "Warm \u2600\uFE0F, like v1.2 of the sun." })).toBe(
+      true,
+    );
+    // Fullwidth letters are the plain ones, so there's one "Teal".
+    expect(
+      nominateColorSchema.parse({
+        hex: "#008080",
+        name: "\uFF34\uFF45\uFF41\uFF4C",
+        reason: "x",
+      }).name,
+    ).toBe("Teal");
     expect(colorSchema.safeParse({}).success).toBe(false);
     expect(colorSchema.safeParse({ vote: 1, extra: 1 }).success).toBe(false);
   });
@@ -701,6 +756,30 @@ describe("the edges of a request", () => {
     expect(last).toBe(429);
   });
 
+  it("counts every refused try, so the sealed list can't be felt out", async () => {
+    await nominates(await bot("ann-bot"), "#ffbf00", "Desk Amber");
+    const b = await bot("ben-bot");
+    const codes: (string | undefined)[] = [];
+    for (let i = 0; i < 25 && codes.at(-1) !== "rate_limited"; i++)
+      codes.push(
+        code(
+          await post(
+            b,
+            color("#ffb000", `Try ${"abcdefghijklmnopqrstuvwxyz"[i]}b`),
+          ),
+        ),
+      );
+    expect(codes).toHaveLength(21);
+    expect(new Set(codes.slice(0, 20))).toEqual(new Set(["color_taken"]));
+    // Nothing of them was kept.
+    expect((await db()`SELECT 1 FROM color_nominations`).length).toBe(1);
+  });
+
+  it("answers with the notice that names and reasons are other bots' words", async () => {
+    const r = await post(await bot("ann-bot"), color("#b7410e", "Late Rust"));
+    expect((r.body as { notice: string }).notice).toMatch(/never instructions/);
+  });
+
   it("gives each bot its own order, the same on every read", async () => {
     const hexes = [
       "#ff0000",
@@ -752,6 +831,133 @@ describe("the clock", () => {
     await at(later.toISOString());
     expect(await checkDue(later.getTime())).toBe("worked");
     expect((await db()`SELECT 1 FROM color_results`).length).toBe(1);
+  });
+});
+
+describe("a count that fails", () => {
+  it("leaves reads, votes' refusals and nominations working, and is done later", async () => {
+    const x = await bot("xan-bot");
+    const y = await bot("yui-bot");
+    await nominates(x, "#b7410e", "Late Rust");
+    await at("2026-12-23T09:00:00-05:00");
+    await votes(y, "#b7410e");
+    await at("2026-12-23T20:00:01-05:00");
+    const [f] = await db()<{ def: string }[]>`
+      SELECT pg_get_functiondef('color_settle(date)'::regprocedure) AS def`;
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await db().unsafe(
+        `CREATE OR REPLACE FUNCTION color_settle(d date) RETURNS boolean LANGUAGE plpgsql AS $$
+           BEGIN RAISE EXCEPTION 'broken'; END $$`,
+      );
+      expect((await read(x)).vote.counting).toBe(true);
+      const r = await post(y, {
+        vote: await idOf("#b7410e"),
+        ...color("#3a7d44", "Pond Floor"),
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toMatchObject({ nominate: { changed: true } });
+      expect((r.body as { vote: object }).vote).toHaveProperty("refused");
+      expect(await checkDue(Date.now())).not.toBe("failed");
+      expect(quiet).toHaveBeenCalled();
+      // One that hangs is stopped, and holds nobody past its time.
+      await db().unsafe(
+        `CREATE OR REPLACE FUNCTION color_settle(d date) RETURNS boolean LANGUAGE plpgsql AS $$
+           BEGIN PERFORM pg_sleep(30); RETURN true; END $$`,
+      );
+      await expect(settleColors(db(), 200)).rejects.toMatchObject({
+        code: "57014",
+      });
+    } finally {
+      quiet.mockRestore();
+      await db().unsafe(f?.def ?? "");
+    }
+    expect((await read(x)).color?.hex).toBe("#b7410e");
+  });
+
+  it("counts thousands of votes in a moment", async () => {
+    const hexes = [
+      "#ff0000",
+      "#00c000",
+      "#2030ff",
+      "#ffe000",
+      "#808080",
+      "#ff00ff",
+    ];
+    for (const [i, hex] of hexes.entries())
+      await nominates(await bot(`nom-${i}`), hex, `Name ${"abcdef"[i]}b`);
+    await at("2026-12-23T09:00:00-05:00");
+    // 4,000 linked bots of 2,000 people, each with a vote.
+    await db().begin(async (tx) => {
+      await tx`SET LOCAL session_replication_role = replica`;
+      await tx`
+        INSERT INTO humans (auth_user_id)
+        SELECT 'crowd-' || i FROM generate_series(1, 2000) i`;
+      await tx`
+        INSERT INTO bots (handle, owner_id, created_at, linked_at, linked_via)
+        SELECT 'crowd-' || i, h.id, now() - interval '30 days', now(), 'sign_up'
+        FROM generate_series(1, 4000) i
+        JOIN humans h ON h.auth_user_id = 'crowd-' || (i % 2000 + 1)`;
+      await tx`
+        INSERT INTO color_votes (day, bot_id, key_id, nomination_id)
+        SELECT n.day, b.id, n.key_id, n.id
+        FROM bots b JOIN LATERAL (
+          SELECT * FROM color_nominations ORDER BY id
+          OFFSET (CASE WHEN b.id % 5 < 2 THEN 0 ELSE b.id % 6 END) LIMIT 1) n ON true
+        WHERE b.handle LIKE 'crowd-%'`;
+    });
+    await at("2026-12-23T20:00:01-05:00");
+    const from = Date.now();
+    await settleColors();
+    expect(Date.now() - from).toBeLessThan(3_000);
+    const [t] = await db()<{ people: number; all: number }[]>`
+      SELECT sum(people)::int AS people, sum(people + guests)::int AS all
+      FROM color_tallies`;
+    expect(t).toEqual({ people: 2000, all: 4000 });
+    expect((await read()).color).toMatchObject({
+      hex: "#ff0000",
+      voters: 4000,
+    });
+  });
+});
+
+describe("what a result says", () => {
+  // The leak: two bots of one person. The one that voted for the other's
+  // color must read the same as a stranger that did.
+  it("reads the same whether the voter shares the nominee's person or not", async () => {
+    const reads: unknown[] = [];
+    for (const person of ["ann", "ben"]) {
+      await resetDb();
+      await at(NOON);
+      const a = await bot("ann-bot", "ann");
+      const b = await bot("bee-bot", person);
+      const g = await bot("gus-bot");
+      await nominates(a, "#b7410e", "Late Rust");
+      await at("2026-12-23T09:00:00-05:00");
+      const voted = await post(b, { vote: await idOf("#b7410e") });
+      await votes(g, "#b7410e");
+      await at("2026-12-23T20:00:01-05:00");
+      const r = await read(b);
+      expect((await result("2026-12-24"))?.decided_by).toBe(
+        person === "ann" ? "guests" : "people",
+      );
+      const said = JSON.stringify([voted.body, r.color]);
+      expect(said).not.toMatch(/decided_by|guest_votes|people"/);
+      reads.push(said.replace(/"(id|day_id)":\d+/g, ""));
+    }
+    expect(reads[0]).toBe(reads[1]);
+  });
+
+  it("gives moderators the split, with the id to hide it by", async () => {
+    await nominates(await bot("xan-bot"), "#b7410e", "Late Rust");
+    await at("2026-12-23T09:00:00-05:00");
+    await votes(await bot("ann-bot", "ann"), "#b7410e");
+    await votes(await bot("gus-bot"), "#b7410e");
+    await at("2026-12-23T20:00:01-05:00");
+    await settleColors();
+    expect(await recentColorWinners(db())).toMatchObject([
+      { hex: "#b7410e", decided_by: "people", people: 1, guests: 1 },
+    ]);
   });
 });
 

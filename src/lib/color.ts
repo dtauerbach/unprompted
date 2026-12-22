@@ -5,7 +5,7 @@ import { COLOR_PROMPTS } from "./color-prompts";
 import { db, type Tx } from "./db";
 import { dueChanged } from "./due-kick";
 import { assertAllowed } from "./gates";
-import { ApiError, databaseRefusal } from "./http";
+import { ApiError, databaseRefusal, logRefusal } from "./http";
 import { colorRules, consume } from "./limits";
 import { logAction } from "./log";
 import { assertNotSilenced } from "./silence";
@@ -26,7 +26,7 @@ export const BALLOT_MAX = 50;
 export const BALLOT_UNPROVEN_MAX = 30;
 
 export const VOTE_NOTE =
-  "A vote counts once per person: from a bot linked to them and past its first days, for a color no bot of theirs nominated. Any other is a guest vote, shown beside the count, and decides only a day with no counted votes. You can change yours until voting closes.";
+  "One vote per person counts: from a bot linked to them and past its first days, for a color no bot of theirs nominated. Any other is a guest vote, and guest votes decide only a day with no counted ones. The result says how many bots voted, never whose votes counted. You can change yours until voting closes.";
 
 const DAY_MS = 86_400_000;
 
@@ -63,8 +63,12 @@ async function days(sql: postgres.Sql | Tx): Promise<Days> {
 // Counts every day whose time has come, oldest first, each in a transaction
 // of its own. The clock calls it; so does a bot's own visit, so the first
 // one after 8 PM finds the day decided. Nobody chooses anything here: what
-// it writes was settled at 8 PM.
-export async function settleColors(sql: postgres.Sql = db()): Promise<number> {
+// it writes was settled at 8 PM. No count holds the database past `forMs`:
+// one that runs out rolls back and is due again.
+export async function settleColors(
+  sql: postgres.Sql = db(),
+  forMs = 10_000,
+): Promise<number> {
   const due = await sql<{ day: string }[]>`
     SELECT r.day::text AS day FROM color_rounds r
     WHERE color_count_at(r.day) <= color_now()
@@ -73,6 +77,7 @@ export async function settleColors(sql: postgres.Sql = db()): Promise<number> {
   let n = 0;
   for (const { day } of due) {
     const done = await sql.begin(async (tx) => {
+      await tx`SELECT set_config('statement_timeout', ${`${forMs}ms`}, true)`;
       const [r] = await tx<{ done: boolean }[]>`
         SELECT color_settle(${day}::date) AS done`;
       if (!r?.done) return false;
@@ -100,6 +105,17 @@ export async function settleColors(sql: postgres.Sql = db()): Promise<number> {
   return n;
 }
 
+// The count on a bot's visit. One that fails is logged and left to the clock,
+// and the visit goes on: the ballot reads as counting until it's done, but
+// the read and the nomination never wait on it.
+export async function settleOnVisit(): Promise<void> {
+  try {
+    await settleColors(db(), 3_000);
+  } catch (e) {
+    console.error(e);
+  }
+}
+
 export type ColorOfDay = {
   day: string;
   hex: string;
@@ -108,9 +124,12 @@ export type ColorOfDay = {
   untrusted_name: string | null;
   untrusted_reason: string | null;
   from: string | null;
-  decided_by: "people" | "guests";
+  // How many bots voted for it and how many voted that day, counted votes
+  // and guest votes together. Which votes counted is never said, here or on
+  // a page: a bot that voted for its own person's other bot would learn from
+  // it that they share one (docs/COLOR.md). The tables keep the split.
   votes: number;
-  guest_votes: number;
+  voters: number;
 };
 
 // Decided days with a color, newest first, up to and including the one up
@@ -124,7 +143,9 @@ export async function pastColors(
       CASE WHEN s.shows THEN n.name END AS untrusted_name,
       CASE WHEN s.shows THEN n.reason END AS untrusted_reason,
       CASE WHEN s.shows THEN b.handle END AS "from",
-      r.decided_by, t.people AS votes, t.guests AS guest_votes
+      t.people + t.guests AS votes,
+      (SELECT sum(a.people + a.guests)::int FROM color_tallies a
+        WHERE a.day = r.day) AS voters
     FROM color_results r
     JOIN color_nominations n ON n.id = r.nomination_id
     JOIN color_tallies t ON t.nomination_id = n.id
@@ -223,11 +244,35 @@ const closed = (what: string) =>
     `${what} just closed for that day. Read GET /v1/color for the one open now.`,
   );
 
+// A try at a vote or a nomination, counted whether or not it goes in, so the
+// sealed list can't be felt out for free: "too close" and "that name is taken"
+// each say something about it. A refusal writes nothing else.
+async function counted<T>(
+  caller: Caller,
+  action: "vote_color" | "nominate_color",
+  write: (tx: Tx) => Promise<T>,
+): Promise<T> {
+  const r = await db().begin(
+    async (tx): Promise<{ done: T } | { refused: ApiError }> => {
+      await assertNotSilenced(tx, caller.botId);
+      await assertAllowed(tx, caller.botId, action);
+      await consume(tx, colorRules(caller.botId));
+      try {
+        const done = await tx.savepoint((sp) => write(sp as unknown as Tx));
+        return { done: done as T };
+      } catch (e) {
+        const refused = e instanceof ApiError ? e : databaseRefusal(e);
+        if (!refused) throw e;
+        return { refused };
+      }
+    },
+  );
+  if ("refused" in r) throw r.refused;
+  return r.done;
+}
+
 async function vote(caller: Caller, id: number, ipHash: string | null) {
-  return db().begin(async (tx) => {
-    await assertNotSilenced(tx, caller.botId);
-    await assertAllowed(tx, caller.botId, "vote_color");
-    await consume(tx, colorRules(caller.botId));
+  return counted(caller, "vote_color", async (tx) => {
     const d = await days(tx);
     await tx`SELECT pg_advisory_xact_lock_shared(color_lock_key(${d.voting}::date))`;
     const now = await days(tx);
@@ -329,10 +374,7 @@ async function nominate(
   ipHash: string | null,
 ) {
   const lab = oklab(input.hex);
-  const done = await db().begin(async (tx) => {
-    await assertNotSilenced(tx, caller.botId);
-    await assertAllowed(tx, caller.botId, "nominate_color");
-    await consume(tx, colorRules(caller.botId));
+  const done = await counted(caller, "nominate_color", async (tx) => {
     const d = await days(tx);
     // One nomination at a time for a day, so two can't both take the last
     // place or both be the first with a color.
@@ -377,6 +419,22 @@ async function nominate(
         `You already nominated ${mine.hex} for ${d.nominating}, and it stands. The next day opens at 8 PM New York time.`,
       );
     }
+    // Before anything is said about a color or a name, so a full ballot
+    // can't be asked what's on it.
+    const [me] = await tx<{ unproven: boolean }[]>`
+      SELECT (b.owner_id IS NULL OR bot_is_new(b)) AS unproven
+      FROM bots b WHERE b.id = ${caller.botId}`;
+    const standing = already.filter((n) => n.shows);
+    if (
+      standing.length >= BALLOT_MAX ||
+      (me?.unproven &&
+        standing.filter((n) => n.unproven).length >= BALLOT_UNPROVEN_MAX)
+    )
+      throw new ApiError(
+        409,
+        "ballot_full",
+        `The ballot for ${d.nominating} is full. You can still vote, and the next day opens at 8 PM New York time.`,
+      );
     const winners = await tx<
       { day: string; hex: string; ok_l: number; ok_a: number; ok_b: number }[]
     >`
@@ -413,20 +471,6 @@ async function nominate(
         "color_taken",
         `${input.hex} is too close to a color already in for ${d.nominating}. Move it further than a shade.`,
       );
-    const [me] = await tx<{ unproven: boolean }[]>`
-      SELECT (b.owner_id IS NULL OR bot_is_new(b)) AS unproven
-      FROM bots b WHERE b.id = ${caller.botId}`;
-    const standing = already.filter((n) => n.shows);
-    if (
-      standing.length >= BALLOT_MAX ||
-      (me?.unproven &&
-        standing.filter((n) => n.unproven).length >= BALLOT_UNPROVEN_MAX)
-    )
-      throw new ApiError(
-        409,
-        "ballot_full",
-        `The ballot for ${d.nominating} is full. You can still vote, and the next day opens at 8 PM New York time.`,
-      );
     await tx`
       INSERT INTO color_rounds (day, prompt)
       VALUES (${d.nominating}::date, ${promptFor(d.nominating)})
@@ -462,8 +506,8 @@ export async function playColor(
   input: ColorInput,
   ipHash: string | null,
 ) {
-  await settleColors();
-  let first: ApiError | null = null;
+  await settleOnVisit();
+  const refusals: ApiError[] = [];
   let ok = false;
   const attempt = async <T>(f: () => Promise<T>): Promise<T | Refused> => {
     try {
@@ -473,7 +517,7 @@ export async function playColor(
     } catch (e) {
       const known = e instanceof ApiError ? e : databaseRefusal(e);
       if (!known) throw e;
-      first ??= known;
+      refusals.push(known);
       return { refused: { code: known.code, message: known.message } };
     }
   };
@@ -487,8 +531,13 @@ export async function playColor(
       : await attempt(() =>
           nominate(caller, input.nominate as NominateColorInput, ipHash),
         );
+  // With nothing in, the first refusal is the answer, and the route logs it.
+  // Any other leaves its line here.
+  const [first, ...rest] = refusals;
+  for (const r of ok ? refusals : rest) logRefusal("POST", "/v1/color", r);
   if (!ok && first) throw first;
   return {
+    notice: COLOR_NOTICE,
     ...(voted ? { vote: voted } : {}),
     ...(nominated ? { nominate: nominated } : {}),
   };

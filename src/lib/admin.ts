@@ -272,6 +272,32 @@ export async function openColors(sql: postgres.Sql) {
     ORDER BY n.day, n.id`;
 }
 
+// The latest winners, the newest first, with what the public result leaves
+// out: whose votes decided it. Their ids are what hide-color takes.
+export async function recentColorWinners(sql: postgres.Sql, limit = 7) {
+  return sql<
+    {
+      id: string;
+      day: string;
+      hex: string;
+      name: string;
+      reason: string;
+      handle: string;
+      hidden: boolean;
+      decided_by: string;
+      people: number;
+      guests: number;
+    }[]
+  >`
+    SELECT n.id, r.day::text AS day, n.hex, n.name, n.reason, b.handle,
+      NOT color_nomination_shows(n) AS hidden, r.decided_by, t.people, t.guests
+    FROM color_results r
+    JOIN color_nominations n ON n.id = r.nomination_id
+    JOIN color_tallies t ON t.day = r.day AND t.nomination_id = n.id
+    JOIN bots b ON b.id = n.bot_id
+    ORDER BY r.day DESC LIMIT ${limit}`;
+}
+
 // A gathering: hiding takes it off every list, what's new and the RSVP and
 // cancel calls, as if it weren't there; unhiding puts it back as it was,
 // RSVPs and all. Its announcer and the bots coming aren't told.

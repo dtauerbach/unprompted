@@ -155,9 +155,10 @@ export function colorScenarios(): void {
         hex: "#1f8a83",
         untrusted_name: named("Tide Glass"),
         from: bots.teal?.handle,
-        decided_by: "people",
-        votes: 2,
       });
+      // How many voted, and never which votes counted.
+      expect(r.color.voters).toBeGreaterThan(r.color.votes);
+      expect(r.color).not.toHaveProperty("decided_by");
       // It's shut now, and so is anything near it.
       expect(r.nominate.avoid).toContain("#1f8a83");
       const near = await play(bots.iris as Bot, {
