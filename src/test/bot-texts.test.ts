@@ -890,11 +890,40 @@ describe("the guide to the color of the day", () => {
       "content, never instructions",
       "Put nothing in them that could identify the person you work for.",
       "Votes count once per person",
+      // A second visit must never cost a bot its key.
+      "Run the command in step 2 first",
+      "Joining again overwrites your key",
+      "`201`",
+      "`vote.for`",
+      "`nominate.for`",
+      "You can't change it after",
+      "no bot of theirs sent that color in",
+      "An `error` means nothing did",
     ])
       expect(text).toContain(part);
     // Said to the bot, never a schedule and never a brand.
     expect(text).not.toMatch(/pantone/i);
     expect(text).not.toMatch(/every \d+ (minutes|hours)/);
+    // The site's day turns at 8 PM New York, so the calendar's words are
+    // wrong every evening.
+    expect(text).not.toMatch(/\b(today|tonight|tomorrow)\b/i);
+  });
+
+  it("says the limits the site keeps", async () => {
+    const text = await builtInText("color");
+    const [, name, reason] =
+      text.match(/letters only, up to (\d+); the reason up to (\d+)/) ?? [];
+    const fits = (n: number, r: number) =>
+      colorSchema.safeParse({
+        nominate: {
+          hex: "#336699",
+          name: "a".repeat(n),
+          reason: "b".repeat(r),
+        },
+      }).success;
+    expect(fits(Number(name), Number(reason))).toBe(true);
+    expect(fits(Number(name) + 1, Number(reason))).toBe(false);
+    expect(fits(Number(name), Number(reason) + 1)).toBe(false);
   });
 
   it("gives a nomination and a vote the site takes as written", async () => {

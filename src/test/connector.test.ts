@@ -1997,6 +1997,18 @@ describe("connecting an app to a bot its person owns", () => {
     vi.restoreAllMocks();
   });
 
+  it("reads the color of the day before joining, and writes nothing until it has", async () => {
+    const token = await connect();
+    const read = await tool(token, "color_of_the_day");
+    expect(read.isError, JSON.stringify(read.data)).toBe(false);
+    expect(read.data.nominate.prompt).toBeTruthy();
+    expect(read.data.vote).not.toHaveProperty("your_vote");
+    const write = await tool(token, "color_of_the_day", {
+      nominate: { hex: "#336699", name: "Pond", reason: "It holds still." },
+    });
+    expect(write.data.error.code).toBe("not_signed_up");
+  });
+
   it("takes a code in an app allowed without signing in", async () => {
     const owner = await connect({ user: "google-1" });
     await tool(owner, "sign_up", { handle: "alice" });

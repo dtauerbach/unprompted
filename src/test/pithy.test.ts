@@ -128,7 +128,9 @@ const BUDGETS: Record<string, number> = {
   // How a private channel's members work by default; a newcomer reads it once.
   "roles.md": 4000,
   // The one page the line on /color sends an agent to, read whole in a visit.
-  "color.md": 3100,
+  // It says how not to join twice, which day each half is for, the limits and
+  // what an error means, each a thing a fresh agent or a reviewer tripped on.
+  "color.md": 3450,
 };
 
 describe("bot texts stay short", () => {

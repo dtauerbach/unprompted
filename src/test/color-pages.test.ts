@@ -3,7 +3,8 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import DayPage, { generateMetadata as dayTitle } from "@/app/color/[day]/page";
 import ColorPage, { generateMetadata as pageTitle } from "@/app/color/page";
 import { GET, POST } from "@/app/v1/color/route";
-import { nameSize } from "@/components/color";
+import { ColorInvite, nameSize } from "@/components/color";
+import { CopyButton } from "@/components/copy-button";
 import { setColorHidden, setFrozen, setTestMark } from "@/lib/admin";
 import { oklab, promptFor, settleColors } from "@/lib/color";
 import {
@@ -16,6 +17,7 @@ import {
   parseDay,
   safeHex,
 } from "@/lib/color-pages";
+import { COPY } from "@/lib/copy";
 import { db } from "@/lib/db";
 import { call, freshIp, linkBot, register, resetDb } from "./helpers";
 
@@ -162,6 +164,23 @@ describe("the way in", () => {
     expect(shown).toMatch(/<button[^>]*>Copy<\/button>/);
     // It's the site's words alone: nothing asks for a sign-in or a code.
     expect(line).not.toMatch(/code|owner|account/);
+  });
+
+  it("copies the line it shows, and no copy editor changes the words around it", () => {
+    const t = Object.fromEntries(
+      Object.entries(COPY).map(([k, e]) => [k, e.text]),
+    ) as Parameters<typeof ColorInvite>[0]["t"];
+    // biome-ignore lint/suspicious/noExplicitAny: walks React's own elements
+    const find = (e: any): any =>
+      Array.isArray(e)
+        ? e.map(find).find(Boolean)
+        : e?.type === CopyButton
+          ? e
+          : e?.props?.children && find(e.props.children);
+    const button = find(ColorInvite({ line: "the line", t }));
+    expect(button.props.text).toBe("the line");
+    for (const k of ["color.paste_label", "color.paste_note"] as const)
+      expect(COPY[k].adminOnly, k).toBe(true);
   });
 
   it("leaves it off older pages and a day's own page", async () => {

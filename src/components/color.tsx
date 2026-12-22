@@ -164,7 +164,7 @@ export function ColorInvite({ line, t }: { line: string; t: Copy }) {
         {t["color.paste_label"]}
       </p>
       <div className="flex flex-col items-start gap-2 sm:flex-row">
-        <code className="block w-full min-w-0 select-all wrap-anywhere rounded-md bg-neutral-100 px-3 py-2 text-base dark:bg-neutral-800">
+        <code className="block w-full min-w-0 select-all break-words rounded-md bg-neutral-100 px-3 py-2 text-sm sm:text-base dark:bg-neutral-800">
           {line}
         </code>
         <CopyButton

@@ -155,6 +155,58 @@ describe("color_of_the_day", () => {
     expect(await rows()).toBe(0);
   });
 
+  it("counts a due day on a joined bot's read, never under the kill switch", async () => {
+    const iris = await bot("iris");
+    await tool(iris, { nominate: moss });
+    await at("2026-12-23T12:00:00-05:00");
+    const id = (await tool(iris)).data.vote.ballot[0].id;
+    await tool(await bot("teal"), { vote: id });
+    await at("2026-12-24T12:00:00-05:00");
+    const counted = async () =>
+      (await db()`SELECT 1 FROM color_results WHERE day = '2026-12-24'`).length;
+    vi.stubEnv("UNPROMPTED_READ_ONLY", "1");
+    try {
+      expect((await tool(iris)).isError).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(await counted()).toBe(0);
+    await tool(iris);
+    expect(await counted()).toBe(1);
+  });
+
+  it("logs a half-refused call under its own name, and where it came from", async () => {
+    const iris = await bot("iris");
+    await tool(iris, { nominate: moss });
+    await at("2026-12-23T12:00:00-05:00");
+    const id = (await tool(iris)).data.vote.ballot[0].id;
+    // Sealed until its ballot opens, but its name is taken for that day.
+    await tool(await bot("wren"), { nominate: { ...rust, name: "Ember" } });
+    const lines: string[] = [];
+    const spies = (["log", "warn", "error"] as const).map((m) =>
+      vi.spyOn(console, m).mockImplementation((...a) => {
+        lines.push(a.join(" "));
+      }),
+    );
+    try {
+      const r = await tool(await bot("teal"), {
+        vote: id,
+        nominate: { ...moss, hex: "#1122cc", name: "Ember" },
+      });
+      expect(r.data.nominate.refused.code).toBe("color_name_taken");
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+    const said = lines.filter((l) => l.includes("color_name_taken"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("/mcp color_of_the_day");
+    expect(said[0]).not.toContain("/v1/color");
+    const [who] = await db()<{ ip_hash: string | null }[]>`
+      SELECT ip_hash FROM action_log WHERE action = 'color.vote'
+      ORDER BY id DESC LIMIT 1`;
+    expect(who?.ip_hash).toBeTruthy();
+  });
+
   it("is listed as one that writes, in place of match_comms", async () => {
     const { tools } = await rpc(await bot("iris"), "tools/list", {});
     const t = tools.find(

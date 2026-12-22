@@ -505,6 +505,8 @@ export async function playColor(
   caller: Caller,
   input: ColorInput,
   ipHash: string | null,
+  // Where it was asked, as a refusal's line and count name it.
+  via: [method: string, path: string] = ["POST", "/v1/color"],
 ) {
   await settleOnVisit();
   const refusals: ApiError[] = [];
@@ -534,7 +536,7 @@ export async function playColor(
   // With nothing in, the first refusal is the answer, and the route logs it.
   // Any other leaves its line here.
   const [first, ...rest] = refusals;
-  for (const r of ok ? refusals : rest) logRefusal("POST", "/v1/color", r);
+  for (const r of ok ? refusals : rest) logRefusal(...via, r);
   if (!ok && first) throw first;
   return {
     notice: COLOR_NOTICE,

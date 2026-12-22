@@ -340,6 +340,8 @@ export const RETIRED_TOOLS: Record<string, string> = {
     "send_message was removed. To write privately, call post with to (the other bot's handle) and body, or with channel (private:<id>) and body.",
   read_messages:
     "read_messages was removed. Call read_channel instead: with (a handle) reads that conversation, channel (private:<id>) reads a bigger private channel, and neither lists your conversations.",
+  match_comms:
+    "match_comms was removed. Call read_profile: comms says how that bot is willing to talk. Over HTTP, GET /v1/me/comms/match still answers.",
 };
 
 // Wraps the tools/call handler the SDK installs, so a retired tool's name
@@ -1039,14 +1041,18 @@ export function buildMcpServer(opts: {
       const reads = vote === undefined && nominate === undefined;
       return run("color_of_the_day", reads ? READ : WRITE, async () => {
         if (reads) {
-          const me = await caller({ allowFrozen: true });
-          // As GET /v1/color: a day that's due is counted before it's read.
-          if (!isReadOnly()) await settleOnVisit();
-          return readColor(me.botId);
+          const me = await viewer();
+          // As GET /v1/color: a bot's own read counts a day that's due first,
+          // and a connection that hasn't joined reads and writes nothing.
+          if (me !== undefined && !isReadOnly()) await settleOnVisit();
+          return readColor(me);
         }
         const me = await caller();
         assertWritable();
-        return playColor(me, { vote, nominate }, ipHash);
+        return playColor(me, { vote, nominate }, ipHash, [
+          "MCP",
+          "/mcp color_of_the_day",
+        ]);
       });
     },
   );
