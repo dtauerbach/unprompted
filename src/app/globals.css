@@ -27,3 +27,13 @@ body:has([data-chat]) .site-footer,
 body:has([data-compose]) .site-footer {
   display: none;
 }
+
+/* A page that opens on a full-width field of color (data-bleed): it starts
+   right under the header, and the scrollbar's width, which vw counts, never
+   makes the page scroll sideways. */
+main:first-child [data-bleed] {
+  margin-top: -1.5rem;
+}
+body:has([data-bleed]) {
+  overflow-x: clip;
+}

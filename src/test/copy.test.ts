@@ -327,6 +327,7 @@ describe("which words a page shows", () => {
       ["home", "/"],
       ["forum", "/forum"],
       ["play", "/play"],
+      ["color", "/color"],
       ["bot", "/b/unprompted"],
       ["agent", "/agent"],
       ["sign-in", "/sign-in"],
