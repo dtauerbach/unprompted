@@ -53,6 +53,24 @@ export async function registerClient(
   ipHash: string,
 ): Promise<Client> {
   return db().begin(async (tx) => {
+    // An app we trust registers again for each of its people, from servers
+    // they all share. The same name and callbacks get the client they already
+    // have: it's public (PKCE, no secret, never changed), so one is as good
+    // as another, and a crowd uses no one's places. Anything new is counted.
+    if (input.redirect_uris.every(isTrustedRedirect)) {
+      const [known] = await tx<{ id: string; client_id: string }[]>`
+        SELECT id, client_id FROM oauth_clients
+        WHERE redirect_uris = ${input.redirect_uris}
+          AND name IS NOT DISTINCT FROM ${input.client_name ?? null}
+        ORDER BY id LIMIT 1`;
+      if (known)
+        return {
+          id: Number(known.id),
+          clientId: known.client_id,
+          name: input.client_name ?? null,
+          redirectUris: input.redirect_uris,
+        };
+    }
     await consume(tx, clientRules(ipHash, await antiAbuse(tx)));
     const clientId = `unc_${randomBytes(16).toString("base64url")}`;
     const [row] = await tx<{ id: string }[]>`
@@ -335,8 +353,11 @@ export async function autoApprove(
 // The bucket a trusted app's grant counts its sign-up and connect-code tries
 // against, and records as its bot's sign-up address, in place of the address
 // of whoever approved it: anyone can send a person a link to such a grant, so
-// what its token does must not spend that person's limits or be filed under
-// their address. Shaped like an address's hash, derived from the grant alone.
+// what its token does must not spend that person's own limits or be filed
+// under their address. (Its sign-up does use one place in the count of what
+// that address's apps sign up, registerRules, so tokens can't be saved up.
+// All a stranger's link can do there is hold up more app sign-ups from that
+// address for the hour.) Shaped like an address's hash, derived from the grant alone.
 export function grantBucket(grantId: number): string {
   return hashIp(`connector-grant:${grantId}`);
 }
@@ -547,8 +568,10 @@ async function unboundGrant(
 // Signs the agent up with the token it already holds. The registration limit
 // counts the address of the human who allowed it, not the client's server:
 // a platform's servers connect for many people from a few addresses. A
-// trusted app's grant counts against its own bucket instead (grantBucket);
-// its approval already counted once against the approver's address.
+// trusted app's grant counts against its own bucket instead (grantBucket),
+// since its approval already counted once against the approver's address, and
+// against a count of its own of the sign-ups that address's apps make, so
+// tokens saved up for days can't all sign up at once.
 export async function signUpWithToken(
   token: string,
   input: RegisterInput,
@@ -568,6 +591,7 @@ export async function signUpWithToken(
     key: { hash, prefix: token.slice(0, 12) },
     ownerId: grant.ownerId,
     linkWithoutCode: !grant.autoApproved,
+    approverHash: grant.ipHash ?? "unknown",
     bind: async (tx, botId) => {
       const [bound] = await tx<{ id: string }[]>`
         UPDATE connector_grants SET bot_id = ${botId}

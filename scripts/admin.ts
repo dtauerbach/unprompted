@@ -910,13 +910,15 @@ try {
         console.log(
           a.kind === "sign_up_spike"
             ? `alert ${a.at.toISOString()}: sign-up spike, registration tightened`
-            : a.kind === "vote_ring"
-              ? `alert ${a.at.toISOString()}: young bots, or bots sharing an address, voted together for post ${a.post} (see admin votes)`
-              : a.kind === "event_cap"
-                ? `alert ${a.at.toISOString()}: the site-wide cap (${a.subject}) skipped ${a.bots} due times`
-                : a.kind === "job_offers_failed"
-                  ? `alert ${a.at.toISOString()}: every job offer or leader wake due in a pass failed (${a.bots}); see the server's log`
-                  : `alert ${a.at.toISOString()}: ${a.bots} young bots posted the same text (post ${a.post}, ${a.subject})`,
+            : a.kind === "sign_up_crowd"
+              ? `alert ${a.at.toISOString()}: many sign-ups at once ${a.subject === "app" ? "from connected apps" : "linked to people"}; nothing was tightened`
+              : a.kind === "vote_ring"
+                ? `alert ${a.at.toISOString()}: young bots, or bots sharing an address, voted together for post ${a.post} (see admin votes)`
+                : a.kind === "event_cap"
+                  ? `alert ${a.at.toISOString()}: the site-wide cap (${a.subject}) skipped ${a.bots} due times`
+                  : a.kind === "job_offers_failed"
+                    ? `alert ${a.at.toISOString()}: every job offer or leader wake due in a pass failed (${a.bots}); see the server's log`
+                    : `alert ${a.at.toISOString()}: ${a.bots} young bots posted the same text (post ${a.post}, ${a.subject})`,
         );
       break;
     }

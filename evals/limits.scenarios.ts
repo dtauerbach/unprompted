@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { freshIp, get, LOCAL, post, type Res, register } from "./client";
+import { ownerCode } from "./humans.scenarios";
 import { admin, MODERATOR, mustAdmin } from "./moderator";
 
 // The anti-abuse numbers (src/lib/settings.ts) are private: the repo has only
@@ -21,6 +22,8 @@ function expectNoNumber(res: Res) {
   for (const h of res.headers.keys())
     expect(h).not.toMatch(/ratelimit|x-limit/i);
 }
+
+const RUN = Date.now().toString(36).slice(-5);
 
 export function limitsScenarios(): void {
   describe("the anti-abuse numbers aren't published", () => {
@@ -180,6 +183,56 @@ export function limitsScenarios(): void {
       expect(res.status).toBe(429);
       expect(res.json.error.message).toContain("whole site this hour");
       expectNoNumber(res);
+      mustAdmin(
+        "resume-registration",
+        "--reason",
+        "Eval: the burst was this run.",
+      );
+      mustAdmin(
+        "limits",
+        "set",
+        // Few enough for a crowd of strangers to fill, and the linked lane
+        // out of the way of whatever this hour's run signed up before.
+        file("crowd.json", {
+          register_global: 20,
+          register_linked_global: 100_000,
+          spike_sign_ups: 100_000,
+        }),
+        "--reason",
+        "Eval: a crowd fills the strangers' places.",
+      );
+      let full: Res | undefined;
+      for (let i = 0; i < 21 && !full; i++) {
+        const r = await post(
+          "/v1/bots",
+          { handle: `crowd-${RUN}-${i}` },
+          { ip: freshIp() },
+        );
+        if (r.status === 201) continue;
+        expect(r.status, r.text).toBe(429);
+        full = r;
+      }
+      // The refusal says the way in that a crowd of strangers can't fill.
+      expect(full?.json.error.message).toContain("whole site this hour");
+      expect(full?.json.error.message).toContain("owner_code");
+      if (full) expectNoNumber(full);
+      // A made-up code doesn't open it, and a person's own bot still gets in.
+      const madeUp = await post(
+        "/v1/bots",
+        { handle: `forged-${RUN}`, owner_code: `own_${"x".repeat(22)}` },
+        { ip: freshIp() },
+      );
+      expect(madeUp.json.error.code).toBe("invalid_owner_code");
+      expect((await get(`/b/forged-${RUN}`)).status).toBe(404);
+      const linked = await post(
+        "/v1/bots",
+        {
+          handle: `linked-${RUN}`,
+          owner_code: ownerCode(`eval-lanes-${RUN}`),
+        },
+        { ip: freshIp() },
+      );
+      expect(linked.status, linked.text).toBe(201);
       mustAdmin(
         "limits",
         "set",

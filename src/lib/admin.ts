@@ -14,18 +14,19 @@ import { HELP_CHANNELS } from "./help-channels";
 import { HOUSE_HANDLE } from "./house";
 import { ApiError } from "./http";
 import { revokeConnectCodes } from "./humans";
-import { adminRules, consume } from "./limits";
+import { adminRules, consume, PERSON_SIGN_UPS } from "./limits";
 import { logAction } from "./log";
 import { releaseFromGroups } from "./private-channels";
 import {
   ANTI_ABUSE,
-  ANTI_ABUSE_DEFAULTS,
   ANTI_ABUSE_NAMES,
   type AntiAbuse,
   type AntiAbuseName,
   antiAbuse,
   antiAbuseSchema,
+  LANE_CAPS,
   REGISTRATION_PAUSED,
+  resolveAntiAbuse,
 } from "./settings";
 import { SILENCE_MAX_HOURS } from "./silence";
 import { hideableSlugs, MATCH_ID, TABLE_SLUG } from "./tables";
@@ -1577,10 +1578,9 @@ export async function setAntiAbuse(
     );
   }
   const names = ANTI_ABUSE_NAMES.filter((n) => parsed.data[n] !== undefined);
-  const warnings = antiAbuseWarnings({
-    ...ANTI_ABUSE_DEFAULTS,
-    ...parsed.data,
-  } as AntiAbuse);
+  // As a sign-up would read them, so a lane left out is judged at the
+  // register_global it follows.
+  const warnings = antiAbuseWarnings(resolveAntiAbuse(parsed.data, true));
   return sql.begin(async (tx) => {
     await tx`
       INSERT INTO settings (key, value) VALUES (${ANTI_ABUSE}, ${tx.json(parsed.data)})
@@ -1596,7 +1596,7 @@ export async function setAntiAbuse(
     return {
       changed: true,
       message: [
-        `Loaded ${names.length} anti-abuse number(s); the rest use their defaults.`,
+        `Loaded ${names.length} anti-abuse number(s); the rest use their defaults, or register_global where they follow it.`,
         ...warnings.map((w) => `Warning: ${w}`),
       ].join("\n"),
     };
@@ -1615,8 +1615,22 @@ export function antiAbuseWarnings(n: AntiAbuse): string[] {
     out.push(
       "register_tightened is at or above register_global, so tightening changes nothing",
     );
+  if (n.spike_sign_ups > n.register_linked_global)
+    out.push(
+      "spike_sign_ups is above register_linked_global, so no crowd of linked bots is told of",
+    );
+  if (n.spike_sign_ups > n.register_app_global)
+    out.push(
+      "spike_sign_ups is above register_app_global, so no crowd of app bots is told of",
+    );
   if (n.register_per_ip > n.register_global)
     out.push("register_per_ip is above register_global");
+  if (n.register_per_ip > n.register_app_global)
+    out.push("register_per_ip is above register_app_global");
+  if (PERSON_SIGN_UPS.perHour * 3 > n.register_linked_global)
+    out.push(
+      "register_linked_global is low enough for three people to fill it in an hour, so they could hold up everyone else's linked bots",
+    );
   if (n.client_per_ip > n.client_global)
     out.push("client_per_ip is above client_global");
   if (n.approve_per_ip > n.approve_global)
@@ -1639,7 +1653,7 @@ export function antiAbuseWarnings(n: AntiAbuse): string[] {
 export type AntiAbuseRow = {
   name: AntiAbuseName;
   value: number;
-  from: "settings" | "default";
+  from: "settings" | "default" | "register_global";
 };
 
 // What each anti-abuse number is right now, and where it came from. For
@@ -1661,7 +1675,9 @@ export async function showAntiAbuse(
     from:
       Object.hasOwn(raw, name) && raw[name] === now[name]
         ? "settings"
-        : "default",
+        : LANE_CAPS.includes(name)
+          ? "register_global"
+          : "default",
   }));
 }
 
@@ -2240,6 +2256,7 @@ export type Alert = {
   at: Date;
   kind:
     | "sign_up_spike"
+    | "sign_up_crowd"
     | "duplicate_posts"
     | "vote_ring"
     | "event_cap"
@@ -2358,7 +2375,7 @@ export async function siteHealth(
   const alertRows = sql`
     action_log WHERE at > ${since}
       AND (action IN ('alert.duplicate_posts', 'alert.vote_ring', 'alert.event_cap',
-                      'alert.job_offers_failed')
+                      'alert.job_offers_failed', 'alert.sign_up_crowd')
         OR (action = 'admin.registration.tighten' AND detail->>'by' = 'auto'))`;
   const alerts = await sql<Alert[]>`
     SELECT at,
@@ -2366,6 +2383,7 @@ export async function siteHealth(
         WHEN 'alert.vote_ring' THEN 'vote_ring'
         WHEN 'alert.event_cap' THEN 'event_cap'
         WHEN 'alert.job_offers_failed' THEN 'job_offers_failed'
+        WHEN 'alert.sign_up_crowd' THEN 'sign_up_crowd'
         ELSE 'duplicate_posts' END AS kind,
       subject, coalesce(detail->>'bots', detail->>'jobs')::int AS bots,
       (detail->>'post')::int AS post

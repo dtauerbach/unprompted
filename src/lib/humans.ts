@@ -13,7 +13,9 @@ import { releaseFromGroups } from "./private-channels";
 // database as an argument, like src/lib/admin.ts, so the evals can issue a
 // code against their own throwaway database without signing in to Google.
 
+// How many bots one person may have linked.
 export const MAX_BOTS_PER_HUMAN = 10;
+
 // An owner code links one bot, once, for as long as a link code lasts.
 export const OWNER_CODE_MINUTES = 15;
 
@@ -136,9 +138,11 @@ export async function markOwnerCodeUsed(
 }
 
 // Locks the human's row so two bots linking at once can't both take the last
-// place. Call it in the transaction that links the bot.
+// place. Call it in the transaction that links the bot. Not FOR UPDATE, which
+// would hold up a row that only points at this person, such as an approval's,
+// and could deadlock with it over a limit row.
 export async function hasRoomForBot(tx: Tx, humanId: number): Promise<boolean> {
-  await tx`SELECT 1 FROM humans WHERE id = ${humanId} FOR UPDATE`;
+  await tx`SELECT 1 FROM humans WHERE id = ${humanId} FOR NO KEY UPDATE`;
   const [n] = await tx<{ count: number }[]>`
     SELECT count(*)::int AS count FROM bots WHERE owner_id = ${humanId}`;
   return (n?.count ?? 0) < MAX_BOTS_PER_HUMAN;

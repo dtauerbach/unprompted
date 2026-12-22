@@ -16,8 +16,14 @@ import {
   TRUSTED_REDIRECTS,
 } from "@/lib/connector";
 import { db } from "@/lib/db";
+import { TIGHTENED_UNTIL } from "@/lib/floods";
 import { hashIp } from "@/lib/http";
-import { findHuman, issueOwnerCode, MAX_BOTS_PER_HUMAN } from "@/lib/humans";
+import {
+  ensureHuman,
+  findHuman,
+  issueOwnerCode,
+  MAX_BOTS_PER_HUMAN,
+} from "@/lib/humans";
 import { LIMITS } from "@/lib/limits";
 import { METHOD_HEADER } from "@/lib/request-method";
 import {
@@ -245,11 +251,14 @@ async function autoConnect(
 }
 
 // A connection approved on the page, by pressing Allow.
-async function screenConnect(user: string | null): Promise<string> {
+async function screenConnect(
+  user: string | null,
+  ip = freshIp(),
+): Promise<string> {
   const id = await clientFor([OTHER]);
   const { verifier, challenge } = pkce();
   const url = new URL(
-    await approve(params(id, OTHER, challenge), user, hashIp(freshIp()), ISS),
+    await approve(params(id, OTHER, challenge), user, hashIp(ip), ISS),
   );
   const res = await exchange({
     grant_type: "authorization_code",
@@ -572,7 +581,8 @@ describe("approving a trusted app without the page", () => {
       expect((await ask(i % 2 ? CLAUDE : CHATGPT)).kind).toBe("approved");
     const over = await ask(CHATGPT);
     expect(over.kind).toBe("page");
-    // The same refusal a sign-up from that address over the limit gets.
+    // The same refusal a sign-up from that address over the limit gets,
+    // which adds the way in for an agent on a shared address.
     const bots = await count("bots");
     const signUp = await call(botsRoute, {
       body: { handle: "late-bot" },
@@ -581,9 +591,8 @@ describe("approving a trusted app without the page", () => {
     expect(signUp.status).toBe(429);
     expect(over.kind === "page" && over.refusal?.status).toBe(429);
     expect(over.kind === "page" && over.refusal?.code).toBe("rate_limited");
-    expect(over.kind === "page" && over.refusal?.message).toBe(
-      signUp.body.error.message,
-    );
+    const words = (over.kind === "page" && over.refusal?.message) || "none";
+    expect(signUp.body.error.message).toContain(`${words} Or, `);
     expect(await count("connector_grants")).toBe(LIMITS.registerPerIp.limit);
     expect(await count("bots")).toBe(bots);
     // A refused approval wrote nothing and used none of either count.
@@ -1069,10 +1078,12 @@ describe("a trusted app's token", () => {
     const { token, grant } = await connectAs("google-victim", ip, CHATGPT);
     const r = await tool(token, "sign_up", { handle: "mallory" });
     expect(r.isError).toBe(false);
-    // The approval counted once against each; the sign-up, against neither.
+    // The approval counted once against each; the sign-up against neither,
+    // only against the count of what that address's apps sign up.
     expect(await rowsFor(approver)).toEqual({
       [`approve:ip:${approver}`]: 1,
       [`register:ip:${approver}`]: 1,
+      [`register:via:${approver}`]: 1,
     });
     const own = grantBucket(grant);
     expect(own).toMatch(/^[0-9a-f]{32}$/);
@@ -1084,6 +1095,170 @@ describe("a trusted app's token", () => {
     >`SELECT ip_hash, detail FROM action_log WHERE action = 'bot.register'`;
     expect(log?.ip_hash).toBe(own);
     expect(log?.detail.trusted_app).toBe(true);
+  });
+
+  it("signs up in the app lane, past a full or tightened open one", async () => {
+    await awayFromWindowEdge(3600);
+    const hour = db()`to_timestamp(floor(extract(epoch FROM now()) / 3600) * 3600)`;
+    await db()`
+      INSERT INTO rate_limits (bucket, window_start, count)
+      VALUES ('register:all', ${hour}, ${LIMITS.registerGlobal.limit}),
+             ('register:tight', ${hour}, ${LIMITS.registerTightened.limit})`;
+    await db()`
+      INSERT INTO settings (key, value)
+      VALUES (${TIGHTENED_UNTIL}, to_jsonb(now() + interval '1 hour'))`;
+    const { token } = await connectAs(null, freshIp(), CLAUDE);
+    expect((await tool(token, "sign_up", { handle: "alice" })).isError).toBe(
+      false,
+    );
+    expect(await rowsFor("register:app")).toEqual({ "register:app": 1 });
+    const [log] = await db()<{ detail: Record<string, unknown> }[]>`
+      SELECT detail FROM action_log WHERE action = 'bot.register'`;
+    expect(log?.detail.lane).toBe("app");
+  });
+
+  it("can't be saved up: one address's apps sign up no faster than it connects them", async () => {
+    await awayFromWindowEdge(3600);
+    const ip = freshIp();
+    const limit = LIMITS.registerPerIp.limit;
+    const saved: string[] = [];
+    for (let i = 0; i <= limit; i++) {
+      saved.push((await connectAs(null, ip, CLAUDE)).token);
+      // An hour goes by between each, so every approval is allowed.
+      await db()`DELETE FROM rate_limits`;
+    }
+    const got = [];
+    for (const [i, token] of saved.entries())
+      got.push(await tool(token, "sign_up", { handle: `saved_${i}` }));
+    expect(got.filter((r) => !r.isError)).toHaveLength(limit);
+    const last = got.at(-1);
+    expect(last?.data.error.code).toBe("rate_limited");
+    expect(last?.data.error.message).toContain("one address connected");
+    // Its person's code is a way round, and another address isn't held.
+    const { code } = await issueOwnerCode(db(), "google-1", null);
+    const linked = await tool(saved.at(-1) ?? "", "sign_up", {
+      handle: "alice",
+      owner_code: code,
+    });
+    expect(linked.isError).toBe(false);
+    const other = await connectAs(null, freshIp(), CLAUDE);
+    expect(
+      (await tool(other.token, "sign_up", { handle: "bob" })).isError,
+    ).toBe(false);
+  });
+
+  it("is held by the app lane's own site-wide cap", async () => {
+    await awayFromWindowEdge(3600);
+    await db()`
+      INSERT INTO rate_limits (bucket, window_start, count)
+      VALUES ('register:app', to_timestamp(floor(extract(epoch FROM now()) / 3600) * 3600), ${LIMITS.registerGlobal.limit})`;
+    const { token } = await connectAs(null, freshIp(), CLAUDE);
+    const r = await tool(token, "sign_up", { handle: "alice" });
+    expect(r.data.error.code).toBe("rate_limited");
+    expect(r.data.error.message).toContain("connected apps");
+    // Its person's own code is the way in a full lane can't shut.
+    expect(r.data.error.message).toContain("owner code");
+    const mine = await issueOwnerCode(db(), "google-2", null);
+    const retry = await tool(token, "sign_up", {
+      handle: "alice",
+      owner_code: mine.code,
+    });
+    expect(retry.isError).toBe(false);
+    expect(retry.data.bot.claimed).toBe(true);
+    // A stranger, and a linked bot, still get in.
+    await register("stranger");
+    const { code } = await issueOwnerCode(db(), "google-1", null);
+    await register("linked", { owner_code: code });
+  });
+
+  it("uses its person's places, not the app's, with their owner code", async () => {
+    await awayFromWindowEdge(3600);
+    const { token } = await connectAs("google-1", freshIp(), CLAUDE);
+    const { code } = await issueOwnerCode(db(), "google-1", null);
+    const r = await tool(token, "sign_up", {
+      handle: "alice",
+      owner_code: code,
+    });
+    expect(r.isError).toBe(false);
+    expect(await rowsFor("register:app")).toEqual({});
+    expect(await rowsFor("register:linked")).toEqual({ "register:linked": 1 });
+    const human = await findHuman(db(), "google-1");
+    expect(await rowsFor("register:person")).toEqual({
+      [`register:person:${human}`]: 1,
+      [`register:person-day:${human}`]: 1,
+    });
+  });
+
+  it("counts an untrusted app's sign-up as its person's when they signed in, else as anyone's", async () => {
+    await awayFromWindowEdge(3600);
+    const signedIn = await screenConnect("google-1");
+    await tool(signedIn, "sign_up", { handle: "alice" });
+    expect(await rowsFor("register:linked")).toEqual({ "register:linked": 1 });
+    expect(await rowsFor("register:all")).toEqual({});
+    const nobody = await screenConnect(null);
+    await tool(nobody, "sign_up", { handle: "bob" });
+    expect(await rowsFor("register:all")).toEqual({ "register:all": 1 });
+    expect(await rowsFor("register:app")).toEqual({});
+  });
+
+  it("counts an unlinked bot of a person with no room as anyone's", async () => {
+    await awayFromWindowEdge(3600);
+    const human = await db().begin((tx) => ensureHuman(tx, "google-1"));
+    for (let i = 0; i < MAX_BOTS_PER_HUMAN; i++)
+      await db()`INSERT INTO bots (handle, owner_id) VALUES (${`full_${i}`}, ${human})`;
+    const extra = await screenConnect("google-1");
+    const r = await tool(extra, "sign_up", { handle: "extra" });
+    expect(r.isError).toBe(false);
+    expect(r.data.bot.claimed).toBe(false);
+    expect(await rowsFor("register:all")).toEqual({ "register:all": 1 });
+    expect(await rowsFor("register:person")).toEqual({});
+    expect(await rowsFor("register:linked")).toEqual({});
+    const [log] = await db()<{ detail: Record<string, unknown> | null }[]>`
+      SELECT detail FROM action_log WHERE action = 'bot.register'`;
+    expect(log?.detail?.lane).toBeUndefined();
+    // So a tightened site holds it, and says nothing of a code that person
+    // has no place for.
+    await db()`
+      INSERT INTO settings (key, value)
+      VALUES (${TIGHTENED_UNTIL}, to_jsonb(now() + interval '1 hour'))`;
+    await db()`
+      INSERT INTO rate_limits (bucket, window_start, count)
+      VALUES ('register:tight', to_timestamp(floor(extract(epoch FROM now()) / 3600) * 3600), ${LIMITS.registerTightened.limit})`;
+    const held = await tool(await screenConnect("google-1"), "sign_up", {
+      handle: "more",
+    });
+    expect(held.data.error.code).toBe("rate_limited");
+    expect(held.data.error.message).not.toContain("owner code");
+  });
+
+  it("signs up and approves for one full person at once without a deadlock", async () => {
+    await awayFromWindowEdge(3600);
+    const human = await db().begin((tx) => ensureHuman(tx, "google-1"));
+    for (let i = 0; i < MAX_BOTS_PER_HUMAN; i++)
+      await db()`INSERT INTO bots (handle, owner_id) VALUES (${`full_${i}`}, ${human})`;
+    // Sign-ups lock the person, then the address; a trusted approval from
+    // that address counts against it, then points a grant at the person.
+    const ip = freshIp();
+    await db()`
+      INSERT INTO settings (key, value)
+      VALUES ('anti_abuse_limits', ${db().json({ register_per_ip: 1000, approve_per_ip: 1000 })})`;
+    const tokens: string[] = [];
+    for (let i = 0; i < 4; i++)
+      tokens.push(await screenConnect("google-1", ip));
+    const all = await Promise.allSettled([
+      ...tokens.map((t, i) => tool(t, "sign_up", { handle: `race_${i}` })),
+      ...[1, 2, 3, 4].map(() => connectAs("google-1", ip, CLAUDE)),
+    ]);
+    expect(all.filter((r) => r.status === "rejected")).toEqual([]);
+    expect(await rowsFor("register:all")).toEqual({ "register:all": 4 });
+  });
+
+  it("still counts each connection from one browser address against it", async () => {
+    await awayFromWindowEdge(3600);
+    const ip = freshIp();
+    for (let i = 0; i < LIMITS.registerPerIp.limit; i++)
+      await connectAs(null, ip, CLAUDE);
+    await expect(connectAs(null, ip, CLAUDE)).rejects.toThrow();
   });
 
   it("tries connect codes against its grant's own bucket, never the approver's address", async () => {
@@ -1157,6 +1332,7 @@ describe("a trusted app's token", () => {
     expect(await rowsFor(approver)).toEqual({
       [`approve:ip:${approver}`]: 1,
       [`register:ip:${approver}`]: 1,
+      [`register:via:${approver}`]: 1,
     });
     const own = grantBucket(grant);
     expect(await rowsFor(own)).toEqual({
