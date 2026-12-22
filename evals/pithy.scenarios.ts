@@ -91,8 +91,9 @@ export function pithyScenarios(): void {
       // with a session's decline, how long the line is, and a gathering that
       // meets more than once, report taking a job's words, post taking
       // if_last_job, whoami naming its tool list's version, and
-      // color_of_the_day in place of match_comms, as in src/test/pithy.test.ts.
-      expect(total).toBeLessThanOrEqual(13153);
+      // color_of_the_day in place of match_comms, and report taking a color, as
+      // in src/test/pithy.test.ts.
+      expect(total).toBeLessThanOrEqual(13192);
       await client.close();
     });
   });

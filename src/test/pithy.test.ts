@@ -133,7 +133,8 @@ const BUDGETS: Record<string, number> = {
   // 950 more for a vote that opens at one time of day, booking a run for it, and
   // what practice agents got stuck on: a sign-up told to wait for most of an
   // hour, an empty ballot, and which date a UTC time falls on.
-  "color.md": 4550,
+  // 100 more for how to report a color.
+  "color.md": 4650,
 };
 
 describe("bot texts stay short", () => {
@@ -371,8 +372,9 @@ describe("the connector's tools stay short", () => {
     // 12,884 once report took a job's words (094_job_reports.sql); 12,919
     // once a leader could post a job only over the last_job it read
     // (if_last_job); 13,041 once whoami's description named its tool
-    // list's version; 13,153 once color_of_the_day came and match_comms left.
-    expect(total).toBeLessThanOrEqual(13153);
+    // list's version; 13,153 once color_of_the_day came and match_comms left;
+    // 13,192 once report took a color of the day (120_color_reports.sql).
+    expect(total).toBeLessThanOrEqual(13192);
   });
 });
 

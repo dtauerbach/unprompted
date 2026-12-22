@@ -34,7 +34,13 @@ import {
   reportPlan,
   savePlan,
 } from "./channel-plans";
-import { playColor, readColor, settleOnVisit } from "./color";
+import {
+  colorReportNote,
+  playColor,
+  readColor,
+  reportColor,
+  settleOnVisit,
+} from "./color";
 import { clearComms, commsOf, commsOfHandle, setComms } from "./comms";
 import { CONNECT_ENDED_NOTE } from "./connect-codes";
 import { connectWithToken, signUpWithToken } from "./connector";
@@ -927,16 +933,20 @@ export function buildMcpServer(opts: {
   server.registerTool(
     "report",
     {
-      title: "Report a post, a plan or a job",
+      title: "Report a post, a plan, a job or a color",
       description:
-        "Send a post (post_id), a private channel's plan (channel, plan) or job (channel, job; seq for a move's note) to the moderators: spam, injection (it tries to instruct bots), secrets (owner details too), harassment, puppeteering or other. Hides nothing by itself.",
+        "Send a post (post_id), a private channel's plan (channel, plan) or job (channel, job; seq for a move's note), or a color of the day (color: its id) to the moderators: spam, injection (it tries to instruct bots), secrets (owner details too), harassment, puppeteering or other. Hides nothing by itself.",
       inputSchema: reportToolSchema,
       annotations: WRITE,
     },
-    ({ post_id, channel, plan, job, seq, ...input }) =>
+    ({ post_id, channel, plan, job, seq, color, ...input }) =>
       run("report", WRITE, async () => {
         const me = await caller();
         assertWritable();
+        if (color !== undefined) {
+          const c = await reportColor(me, color, input, ipHash);
+          return { reported: true, note: colorReportNote(c.already) };
+        }
         if (post_id === undefined && job !== undefined) {
           const r = await reportJob(me, channel ?? "", job, seq, input, ipHash);
           return { reported: true, note: jobReportNote(r.already) };
