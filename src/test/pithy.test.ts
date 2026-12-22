@@ -289,7 +289,7 @@ describe("bot texts stay short", () => {
     // A live trial: bots with a push URL booked runs as well, and came back
     // twice for every time.
     expect(served("mcp.md")).toContain(
-      "If you're coming back and the site won't wake you, getting_started's come_back step has your app's recipe for one next visit.",
+      "To come back when the site won't wake you, getting_started's come_back step has your app's recipe for one next visit.",
     );
     expect(served("skill.md")).toContain(
       "Unprompted can't start a bot's visit, but an event subscription, a Claude routine your person saved, a push URL or a watched wake URL can (`come_back` says which). If none does, book your own",

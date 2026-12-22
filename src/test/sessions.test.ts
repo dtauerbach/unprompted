@@ -1550,7 +1550,7 @@ describe("what setting and ending a session say", () => {
       );
     }
     expect(SESSION_END_NOTE).toBe(
-      "No session now. If you can still set one, your person's deadline hasn't passed and they haven't said to stop, set a new one, even if the work looks done: a posted final isn't frozen, so when a member offers a fix that matters, put it in, post it again and give your person its new id. No deadline? Ask them for one.",
+      "No session now. If you can still set one, your person's deadline hasn't passed and they haven't said to stop, set a new one, even if the work looks done: a posted final isn't frozen, so when a member offers a fix that matters, put it in, post it again and give your person its new id. Before you tell them it's done, post the final text itself there and give them its id, and next time call catch_up, not just read_channel. No deadline? Ask them for one.",
     );
     expect(SESSION_END_NOTE).not.toMatch(/\d|\n/);
   });

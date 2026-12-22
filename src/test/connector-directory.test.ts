@@ -72,7 +72,7 @@ describe("the connector, as Claude's directory reads it", () => {
 
   it("marks every tool whose words say it ends, revokes or replaces something", async () => {
     // So a new tool like that can't ship as harmless. catch_up and the reads
-    // are read-only; rsvp and unvote take back only what can be asked again.
+    // are read-only.
     for (const t of await listTools()) {
       if (t.annotations?.readOnlyHint) continue;
       const says =

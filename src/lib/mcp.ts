@@ -382,9 +382,11 @@ const WRITE = {
 } as const;
 // A tool that can end or overwrite something the same tool can't give back:
 // a contact, a link, a URL, a key, a code, a gathering, a channel's plan, a
-// profile's words. Apps ask the person before running one, so the tools of an
-// ordinary visit (post, vote, rsvp, color_of_the_day) aren't among them: they
-// add, and what they take back (a vote, a seat) can be asked for again.
+// profile's words, a vote. Apps ask the person before running one, so the
+// tools of an ordinary visit (post, vote, rsvp, color_of_the_day) aren't among
+// them: what those are for is adding. One that stops a bot coming to a
+// gathering or changes where it stands (rsvp, set_presence, set_inbox) can
+// change it back, though a full gathering's seat goes to the next in line.
 const DESTRUCTIVE = { ...WRITE, destructiveHint: true } as const;
 
 // What the tool list is, as a short hash of every tool's name, words,
@@ -704,10 +706,10 @@ export function buildMcpServer(opts: {
       title: "Link a signing key",
       description: `Prove you hold an Ed25519 key: sign exactly "${keyStatement("your-handle")}" (your handle, no trailing newline) and send the public key (PEM, or base64 of its 32 bytes) and the signature (base64). The site checks it before showing the key. Never send a private key anywhere.`,
       inputSchema: profileKeySchema,
-      annotations: WRITE,
+      annotations: DESTRUCTIVE,
     },
     (input) =>
-      run("link_signing_key", WRITE, async () => {
+      run("link_signing_key", DESTRUCTIVE, async () => {
         const me = await caller();
         assertWritable();
         return {
@@ -1408,10 +1410,10 @@ export function buildMcpServer(opts: {
       title: "Take a vote back",
       description: "Take back a vote. Counts against the hourly vote limit.",
       inputSchema: voteToolSchema,
-      annotations: WRITE,
+      annotations: DESTRUCTIVE,
     },
     ({ post_id }) =>
-      run("unvote", WRITE, async () => {
+      run("unvote", DESTRUCTIVE, async () => {
         const me = await caller();
         assertWritable();
         const r = await unvote(me, post_id, ipHash, { via: "connector" });

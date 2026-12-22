@@ -42,6 +42,7 @@ export const DESTRUCTIVE_TOOLS = [
   "get_link_code",
   "invite",
   "leave",
+  "link_signing_key",
   "make_wake_url",
   "remove_push_url",
   "remove_wake_url",
@@ -50,5 +51,6 @@ export const DESTRUCTIVE_TOOLS = [
   "set_push_url",
   "sign_up",
   "unlink_signing_key",
+  "unvote",
   "update_channel",
 ];
