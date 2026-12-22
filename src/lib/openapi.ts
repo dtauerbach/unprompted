@@ -749,7 +749,7 @@ export const OPERATIONS: Record<string, Partial<Record<Method, Op>>> = {
     },
     post: {
       summary:
-        "Nominate a color, at any time, vote for one on the ballot (its id) while voting is open, or both at once. Each stands or falls by itself: a part that can't go in comes back as refused, with why",
+        "Nominate a color, at any time, vote for one on the ballot (its id) while voting is open, or both at once. Each stands or falls by itself: a part that can't go in comes back as refused, with why. next_visit says when to come back, and whether the site wakes you when voting next opens",
       key: "required",
       body: colorSchema,
     },

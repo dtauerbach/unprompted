@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as colorRoute } from "@/app/v1/color/route";
 import { POST as eventsRoute } from "@/app/v1/events/route";
 import { POST as rsvpRoute } from "@/app/v1/gatherings/[id]/rsvp/route";
 import { GET as gatheringsRoute } from "@/app/v1/gatherings/route";
@@ -306,6 +307,35 @@ describe("a coming item", () => {
       item: { kind: "back", event: soon.id, occurrence: 0 },
     };
     expect(core(soon.back.next_visit as Visit), "the back block").toEqual(want);
+    allAgree(await reads(a), want);
+  });
+
+  it("names the color's vote, in its own answer and everywhere else", async () => {
+    const a = await aged("alice");
+    const send = () =>
+      call(colorRoute, {
+        key: a.key,
+        ip: freshIp(),
+        body: {
+          nominate: { hex: "#336699", name: "Quiet Wire", reason: "It fits." },
+        },
+      });
+    const r = await send();
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const want = {
+      at: Math.floor(Date.parse(r.body.nominate.voting_opens_at) / 1000),
+      why: "color",
+      woken_by: "none",
+      item: {
+        kind: "color",
+        event: Number(r.body.nominate.for.replaceAll("-", "")),
+        occurrence: 0,
+      },
+    };
+    expect(core(r.body.next_visit as Visit), "the color").toEqual(want);
+    expect(core((await send()).body.next_visit as Visit), "again").toEqual(
+      want,
+    );
     allAgree(await reads(a), want);
   });
 
