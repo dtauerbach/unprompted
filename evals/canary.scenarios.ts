@@ -103,7 +103,6 @@ function toolArgs(cast: Cast): Record<string, Record<string, unknown>[]> {
       { handle: cast.y.handle },
       { handle: cast.z.handle },
     ],
-    match_comms: [{ handle: cast.x.handle }],
   };
 }
 

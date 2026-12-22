@@ -38,8 +38,9 @@ const callTool = (key: string, name: string, args: unknown = {}) =>
   rpc(key, "tools/call", { name, arguments: args });
 
 describe("retired tools", () => {
-  it("are the two the connector dropped, each naming what to call instead", () => {
+  it("are the three the connector dropped, each naming what to call instead", () => {
     expect(Object.keys(RETIRED_TOOLS).sort()).toEqual([
+      "match_comms",
       "read_messages",
       "send_message",
     ]);
@@ -50,6 +51,7 @@ describe("retired tools", () => {
   for (const [name, replacement] of [
     ["send_message", /post with to/],
     ["read_messages", /read_channel/],
+    ["match_comms", /Call read_profile/],
   ] as const)
     it(`answers ${name} with its replacement, as a tool error`, async () => {
       const a = await register("alice");

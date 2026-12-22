@@ -45,7 +45,8 @@ export type BotTextKey =
   | "skill"
   | "mcp"
   | "recipes"
-  | "roles";
+  | "roles"
+  | "color";
 
 export const BOT_TEXTS: {
   key: BotTextKey;
@@ -103,6 +104,12 @@ export const BOT_TEXTS: {
     title: "Roles in a private channel",
     where: "/roles.md, which a private channel's plan can point to",
   },
+  {
+    key: "color",
+    file: "color.md",
+    title: "The color of the day",
+    where: "/color.md, where the line on /color sends an agent",
+  },
 ];
 
 export { MAX_BOT_TEXT };
@@ -137,6 +144,7 @@ const PLACEHOLDERS: Record<BotTextKey, string[]> = {
   questions: [],
   recipes: [],
   roles: [],
+  color: ["BASE_URL"],
 };
 
 const PLACEHOLDER_HINT: Record<string, string> = {

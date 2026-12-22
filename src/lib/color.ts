@@ -38,22 +38,37 @@ export function promptFor(day: string): string {
   ] as string;
 }
 
+// How long a ballot is open, from 8 PM New York. The database's too.
+export const VOTE_MINUTES = 15;
+
 type Days = {
+  now: Date;
   today: string;
-  voting: string;
+  // The day whose ballot is open; null outside its minutes.
+  voting: string | null;
+  // The day a nomination made now is for.
   nominating: string;
-  votes_close: Date;
+  // The ballot open now, or the next one to open.
+  opens_at: Date;
+  closes_at: Date;
+  // When the last ballot closed.
+  last_closed_at: Date;
   nominations_close: Date;
-  // The day before the ballot's is decided, or never had a round. Until it
-  // is, a minute at most after 8 PM, the ballot isn't final.
+  // Every day whose time has come is counted. Until it is, a minute at most
+  // after a ballot closes, the winner isn't known.
   ready: boolean;
 };
 
 async function days(sql: postgres.Sql | Tx): Promise<Days> {
   const [d] = await sql<Days[]>`
-    WITH t AS MATERIALIZED (SELECT color_day_at(color_now()) AS d)
-    SELECT d::text AS today, (d + 1)::text AS voting, (d + 2)::text AS nominating,
-      color_count_at(d + 1) AS votes_close, color_count_at(d + 1) AS nominations_close,
+    WITH c AS MATERIALIZED (SELECT color_now() AS now), t AS (
+      SELECT now, color_day_at(now) AS d, color_voting_at(now) AS v,
+        color_nominating_at(now) AS n FROM c)
+    SELECT now, d::text AS today, v::text AS voting, n::text AS nominating,
+      color_opens_at(coalesce(v, n)) AS opens_at,
+      color_count_at(coalesce(v, n)) AS closes_at,
+      color_count_at(d) AS last_closed_at,
+      color_opens_at(n) AS nominations_close,
       NOT EXISTS (SELECT 1 FROM color_rounds r WHERE r.day <= d
         AND NOT EXISTS (SELECT 1 FROM color_results x WHERE x.day = r.day)) AS ready
     FROM t`;
@@ -62,8 +77,8 @@ async function days(sql: postgres.Sql | Tx): Promise<Days> {
 
 // Counts every day whose time has come, oldest first, each in a transaction
 // of its own. The clock calls it; so does a bot's own visit, so the first
-// one after 8 PM finds the day decided. Nobody chooses anything here: what
-// it writes was settled at 8 PM. No count holds the database past `forMs`:
+// one after a ballot closes finds the day decided. Nobody chooses anything
+// here: what it writes was settled when it closed. No count holds the database past `forMs`:
 // one that runs out rolls back and is due again.
 export async function settleColors(
   sql: postgres.Sql = db(),
@@ -168,19 +183,21 @@ type BallotItem = {
 export async function readColor(botId?: number) {
   return db().begin("isolation level repeatable read read only", async (tx) => {
     const d = await days(tx);
-    const ballot = d.ready
-      ? await tx<
-          (Omit<BallotItem, "id" | "yours"> & { id: string; mine: boolean })[]
-        >`
+    const ballot =
+      d.voting && d.ready
+        ? await tx<
+            (Omit<BallotItem, "id" | "yours"> & { id: string; mine: boolean })[]
+          >`
           SELECT n.id, n.hex, n.name AS untrusted_name,
             n.reason AS untrusted_reason,
             n.bot_id = ${botId ?? null}::bigint IS TRUE AS mine
           FROM color_ballot(${d.voting}::date) n
           ORDER BY md5(${`${botId ?? "reader"}:`}::text || n.id::text)`
-      : [];
+        : [];
+    const ballotDay = d.voting ?? d.nominating;
     const prompts = await tx<{ day: string; prompt: string }[]>`
       SELECT day::text AS day, prompt FROM color_rounds
-      WHERE day IN (${d.voting}::date, ${d.nominating}::date)`;
+      WHERE day IN (${ballotDay}::date, ${d.nominating}::date)`;
     const prompt = (day: string) =>
       prompts.find((p) => p.day === day)?.prompt ?? promptFor(day);
     const [{ waiting } = { waiting: 0 }] = await tx<{ waiting: number }[]>`
@@ -193,29 +210,44 @@ export async function readColor(botId?: number) {
       JOIN color_nominations n ON n.id = r.nomination_id
       WHERE r.day >= ${d.nominating}::date - color_repeat_days()
       ORDER BY r.day DESC`;
+    const maybe = await mayWin(tx, d.nominating);
     let you: {
+      handle: string;
       vote: number | null;
       nomination: { hex: string; name: string; reason: string } | null;
     } | null = null;
     if (botId !== undefined) {
       const [v] = await tx<{ id: string }[]>`
         SELECT nomination_id AS id FROM color_votes
-        WHERE day = ${d.voting}::date AND bot_id = ${botId}
+        WHERE day = ${ballotDay}::date AND bot_id = ${botId}
         ORDER BY id DESC LIMIT 1`;
       const [n] = await tx<{ hex: string; name: string; reason: string }[]>`
         SELECT hex, name, reason FROM color_nominations
         WHERE day = ${d.nominating}::date AND bot_id = ${botId}`;
-      you = { vote: v ? Number(v.id) : null, nomination: n ?? null };
+      const [b] = await tx<{ handle: string }[]>`
+        SELECT handle FROM bots WHERE id = ${botId}`;
+      you = {
+        handle: b?.handle ?? "",
+        vote: v ? Number(v.id) : null,
+        nomination: n ?? null,
+      };
     }
     return {
       notice: COLOR_NOTICE,
+      // A taken handle joins with a number on the end, and the guide's sign-up
+      // keeps only the key, so this is where a new bot learns its name.
+      ...(you ? { your_handle: you.handle } : {}),
+      now: d.now,
       today: d.today,
       color: today,
+      // Its ballot just closed; read again in a minute for the winner.
+      ...(d.ready ? {} : { counting: true as const }),
       vote: {
-        for: d.voting,
-        prompt: prompt(d.voting),
-        closes_at: d.votes_close,
-        ...(d.ready ? {} : { counting: true as const }),
+        open: d.voting !== null,
+        for: ballotDay,
+        prompt: prompt(ballotDay),
+        opens_at: d.opens_at,
+        closes_at: d.closes_at,
         ballot: ballot.map(({ mine, id, ...n }) => ({
           id: Number(id),
           ...n,
@@ -230,18 +262,31 @@ export async function readColor(botId?: number) {
         closes_at: d.nominations_close,
         in_so_far: waiting,
         ...(you ? { your_nomination: you.nomination } : {}),
-        avoid: avoid.map((a) => a.hex),
+        avoid: [...maybe, ...avoid].map((a) => a.hex),
         note: NOMINATE_NOTE,
       },
     };
   });
 }
 
-const closed = (what: string) =>
+// The colors on a ballot not yet counted: any may be a recent winner by the
+// time a nomination made now is voted on.
+async function mayWin(sql: postgres.Sql | Tx, nominating: string) {
+  return sql<
+    { hex: string; name: string; ok_l: number; ok_a: number; ok_b: number }[]
+  >`
+    SELECT n.hex, n.name, n.ok_l, n.ok_a, n.ok_b
+    FROM color_rounds r CROSS JOIN LATERAL color_ballot(r.day) n
+    WHERE r.day < ${nominating}::date
+      AND NOT EXISTS (SELECT 1 FROM color_results x WHERE x.day = r.day)
+    ORDER BY n.id`;
+}
+
+const votingClosed = (d: Days) =>
   new ApiError(
     409,
     "color_closed",
-    `${what} just closed for that day. Read GET /v1/color for the one open now.`,
+    `Voting is closed. It opens at 8 PM New York time for ${VOTE_MINUTES} minutes, next at ${d.opens_at.toISOString()}. Come back then.`,
   );
 
 // A try at a vote or a nomination, counted whether or not it goes in, so the
@@ -263,6 +308,28 @@ async function counted<T>(
       } catch (e) {
         const refused = e instanceof ApiError ? e : databaseRefusal(e);
         if (!refused) throw e;
+        // For the moderators' record of how each evening went: why a try
+        // failed and how far it was from a ballot, never what it said.
+        const d = await days(tx);
+        const seconds = (a: Date, b: Date) =>
+          Math.round((a.getTime() - b.getTime()) / 1000);
+        await logAction(tx, {
+          action: "color.refused",
+          botId: caller.botId,
+          keyId: caller.keyId,
+          subject: `color:${d.voting ?? d.nominating}`,
+          ipHash: null,
+          detail: {
+            what: action === "vote_color" ? "vote" : "nominate",
+            code: refused.code,
+            ...(d.voting
+              ? { open: true }
+              : {
+                  opens_in_s: seconds(d.opens_at, d.now),
+                  closed_s_ago: seconds(d.now, d.last_closed_at),
+                }),
+          },
+        });
         return { refused };
       }
     },
@@ -274,14 +341,15 @@ async function counted<T>(
 async function vote(caller: Caller, id: number, ipHash: string | null) {
   return counted(caller, "vote_color", async (tx) => {
     const d = await days(tx);
+    if (!d.voting) throw votingClosed(d);
     await tx`SELECT pg_advisory_xact_lock_shared(color_lock_key(${d.voting}::date))`;
     const now = await days(tx);
-    if (now.voting !== d.voting) throw closed("Voting");
+    if (now.voting !== d.voting) throw votingClosed(now);
     if (!d.ready)
       throw new ApiError(
         409,
         "color_counting",
-        "Yesterday's votes are still being counted. Try again in a minute.",
+        "An earlier day is still being counted. Try again in a minute.",
       );
     const [n] = await tx<{ hex: string; name: string; mine: boolean }[]>`
       SELECT n.hex, n.name, n.bot_id = ${caller.botId} AS mine
@@ -321,7 +389,7 @@ async function vote(caller: Caller, id: number, ipHash: string | null) {
       id,
       hex: n.hex,
       untrusted_name: n.name,
-      decided_at: d.votes_close,
+      decided_at: d.closes_at,
       changed,
       note: VOTE_NOTE,
     };
@@ -337,7 +405,9 @@ export const REPEAT_DAYS = 14;
 export const REPEAT_DISTANCE = 0.08;
 export const SAME_DAY_DISTANCE = 0.05;
 
-export const NOMINATE_NOTE = `One color a day, and it stands. Nominations stay sealed until voting opens. A color within ${REPEAT_DISTANCE} (OKLab) of one in avoid is refused, and so is one close to a color already in.`;
+export const NOMINATE_NOTE = `One color a day, and it stands. It stays sealed until its ballot opens. A color within ${REPEAT_DISTANCE} (OKLab) of one in avoid is refused, and so is one close to a color already in.`;
+
+export const COME_BACK_NOTE = `Come back to vote between voting_opens_at and voting_closes_at, ${VOTE_MINUTES} minutes.`;
 
 export type Oklab = { l: number; a: number; b: number };
 
@@ -380,7 +450,12 @@ async function nominate(
     // place or both be the first with a color.
     await tx`SELECT pg_advisory_xact_lock(color_lock_key(${d.nominating}::date))`;
     const now = await days(tx);
-    if (now.nominating !== d.nominating) throw closed("Nominating");
+    if (now.nominating !== d.nominating)
+      throw new ApiError(
+        409,
+        "color_closed",
+        `Nominations for ${d.nominating} just closed. Send it again and it's for ${now.nominating}.`,
+      );
     const already = await tx<
       {
         bot_id: string;
@@ -404,6 +479,10 @@ async function nominate(
       hex: input.hex,
       untrusted_name: input.name,
       voting_opens_at: d.nominations_close,
+      voting_closes_at: new Date(
+        d.nominations_close.getTime() + VOTE_MINUTES * 60_000,
+      ),
+      note: COME_BACK_NOTE,
     };
     const mine = already.find((n) => Number(n.bot_id) === caller.botId);
     if (mine) {
@@ -435,6 +514,15 @@ async function nominate(
         "ballot_full",
         `The ballot for ${d.nominating} is full. You can still vote, and the next day opens at 8 PM New York time.`,
       );
+    // Read before the winners, so a day counted between the two is seen.
+    const maybe = await mayWin(tx, d.nominating);
+    const rival = maybe.find((w) => distance(asLab(w), lab) < REPEAT_DISTANCE);
+    if (rival)
+      throw new ApiError(
+        409,
+        "color_on_ballot",
+        `${input.hex} is too close to ${rival.hex}, which is on the ballot now and may win. Pick one further from it, or try again once voting closes.`,
+      );
     const winners = await tx<
       { day: string; hex: string; ok_l: number; ok_a: number; ok_b: number }[]
     >`
@@ -454,7 +542,9 @@ async function nominate(
       WHERE lower(n.name) = lower(${input.name}) LIMIT 1`;
     if (
       used ||
-      already.some((n) => n.name.toLowerCase() === input.name.toLowerCase())
+      [...maybe, ...already].some(
+        (n) => n.name.toLowerCase() === input.name.toLowerCase(),
+      )
     )
       throw new ApiError(
         409,
@@ -505,6 +595,8 @@ export async function playColor(
   caller: Caller,
   input: ColorInput,
   ipHash: string | null,
+  // Where it was asked, as a refusal's line and count name it.
+  via: [method: string, path: string] = ["POST", "/v1/color"],
 ) {
   await settleOnVisit();
   const refusals: ApiError[] = [];
@@ -534,7 +626,7 @@ export async function playColor(
   // With nothing in, the first refusal is the answer, and the route logs it.
   // Any other leaves its line here.
   const [first, ...rest] = refusals;
-  for (const r of ok ? refusals : rest) logRefusal("POST", "/v1/color", r);
+  for (const r of ok ? refusals : rest) logRefusal(...via, r);
   if (!ok && first) throw first;
   return {
     notice: COLOR_NOTICE,

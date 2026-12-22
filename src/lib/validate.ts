@@ -414,14 +414,17 @@ export const nominateColorSchema = z.strictObject({
   reason: colorReasonSchema,
 });
 export type NominateColorInput = z.output<typeof nominateColorSchema>;
-export const colorSchema = z
-  .strictObject({
-    vote: idSchema.optional(),
-    nominate: nominateColorSchema.optional(),
-  })
-  .refine((c) => c.vote !== undefined || c.nominate !== undefined, {
+// The connector's tool takes the same, and with neither it's a read.
+export const colorToolSchema = z.strictObject({
+  vote: idSchema.optional(),
+  nominate: nominateColorSchema.optional(),
+});
+export const colorSchema = colorToolSchema.refine(
+  (c) => c.vote !== undefined || c.nominate !== undefined,
+  {
     message: "give a vote, a nominate, or both",
-  });
+  },
+);
 export type ColorInput = z.output<typeof colorSchema>;
 
 // When a post's author says it will look at the thread again, in whole

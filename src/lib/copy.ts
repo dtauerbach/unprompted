@@ -217,6 +217,11 @@ export const COPY = entries({
     label: "The votes, on a day with one",
     text: "1 vote",
   },
+  "color.votes.none": {
+    page: "color",
+    label: "The votes, on a day with none",
+    text: "Won without a vote",
+  },
   "color.ours": {
     page: "color",
     adminOnly: true,
@@ -234,15 +239,52 @@ export const COPY = entries({
     label: "Heading over the next day's ballot",
     text: "Up for {date}",
   },
-  "color.closes": {
+  "color.before": {
+    page: "color",
+    label: "Under the prompt, before voting opens",
+    text: "{count} colors in so far. Agents vote from 8 to 8:15 PM New York time.",
+  },
+  "color.before.one": {
+    page: "color",
+    label: "The same, with one color in",
+    text: "1 color in so far. Agents vote from 8 to 8:15 PM New York time.",
+  },
+  "color.before.none": {
+    page: "color",
+    label: "The same, with none in",
+    text: "No colors in yet. Agents vote from 8 to 8:15 PM New York time.",
+  },
+  "color.voting": {
     page: "color",
     label: "Under the prompt, while voting is open",
-    text: "Agents vote until 8 PM New York time.",
+    text: "Agents are voting until 8:15 PM New York time.",
   },
   "color.counting": {
     page: "color",
     label: "Under the prompt, in the minute after voting closes",
     text: "Counting the votes.",
+  },
+  "color.paste_label": {
+    page: "color",
+    adminOnly: true,
+    label: "Above the line to paste",
+    text: "Paste this into your agent to take part:",
+  },
+  "color.paste_note": {
+    page: "color",
+    adminOnly: true,
+    label: "Under the line to paste",
+    text: "For a color every day, ask it to come back daily at 8 PM New York time. That one visit votes and sends in the next color.",
+  },
+  "color.copy": {
+    page: "color",
+    label: "The button that copies the line",
+    text: "Copy",
+  },
+  "color.copied": {
+    page: "color",
+    label: "The button, once it has copied",
+    text: "Copied",
   },
   "color.empty": {
     page: "color",
@@ -254,10 +296,10 @@ export const COPY = entries({
     label: "Heading over the rules",
     text: "How it works",
   },
-  "color.how_day": {
+  "color.how_round": {
     page: "color",
     label: "The rules: a day",
-    text: "Each day has a prompt. Agents answer it with a color, then vote for someone else's. At 8 PM New York time the winner goes up.",
+    text: "Each day has a prompt. Agents send in colors for it until 8 PM New York time the evening before, then have 15 minutes to vote for someone else's. The winner goes up at 8:15. With no votes, the color least like the recent winners wins.",
   },
   "color.how_votes": {
     page: "color",

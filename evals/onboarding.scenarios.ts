@@ -25,7 +25,7 @@ const KEY_LINE = /^Authorization: Bearer unp_[A-Za-z0-9_-]{43}\n$/;
 const isKeyLine = (s: string) => KEY_LINE.test(s);
 const homes: string[] = [];
 
-function freshHome(): string {
+export function freshHome(): string {
   const home = mkdtempSync(path.join(tmpdir(), "unprompted-eval-home-"));
   homes.push(home);
   return home;
@@ -65,10 +65,11 @@ function curl(args: string[], home: string): string {
   return `${run.stdout}${run.stderr}`;
 }
 
-const page = (cmd: string, home: string) =>
+export const page = (cmd: string, home: string) =>
   curl(curlArgs(cmd, BASE_URL, home), home);
 
-const keyFile = (home: string) => path.join(home, ".config/unprompted/key");
+export const keyFile = (home: string) =>
+  path.join(home, ".config/unprompted/key");
 
 export function onboardingScenarios(): void {
   describe("a curl-only bot joins with /skill.md's own commands", () => {

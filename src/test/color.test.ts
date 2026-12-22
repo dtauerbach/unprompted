@@ -15,6 +15,7 @@ import {
   REPEAT_DAYS,
   REPEAT_DISTANCE,
   settleColors,
+  VOTE_MINUTES,
 } from "@/lib/color";
 import { COLOR_PROMPTS } from "@/lib/color-prompts";
 import { db } from "@/lib/db";
@@ -36,7 +37,9 @@ type Item = {
   yours?: true;
 };
 type Read = {
+  now: string;
   today: string;
+  counting?: true;
   color: {
     day: string;
     hex: string;
@@ -46,12 +49,14 @@ type Read = {
     votes: number;
     voters: number;
   } | null;
+  your_handle?: string;
   vote: {
+    open: boolean;
     for: string;
     prompt: string;
+    opens_at: string;
     closes_at: string;
     ballot: Item[];
-    counting?: true;
     your_vote?: number | null;
   };
   nominate: {
@@ -133,23 +138,57 @@ const code = (r: { body: unknown }) =>
   (r.body as { error?: { code: string } }).error?.code;
 
 describe("the days", () => {
-  it("shows today's color, votes on tomorrow's and nominates for the day after", async () => {
+  it("by day takes nominations for tomorrow and says when voting opens", async () => {
     const r = await read();
     expect([r.today, r.vote.for, r.nominate.for]).toEqual([
       "2026-12-22",
       "2026-12-23",
-      "2026-12-24",
+      "2026-12-23",
     ]);
-    expect(r.vote.closes_at).toBe("2026-12-23T01:00:00.000Z");
-    expect(r.nominate.closes_at).toBe(r.vote.closes_at);
+    expect(r.vote.open).toBe(false);
+    expect(r.vote.opens_at).toBe("2026-12-23T01:00:00.000Z");
+    expect(r.vote.closes_at).toBe("2026-12-23T01:15:00.000Z");
+    expect(r.nominate.closes_at).toBe(r.vote.opens_at);
+    expect(Date.parse(r.now)).toBeCloseTo(Date.parse(NOON), -5);
     expect(r.color).toBeNull();
   });
 
-  it("turns over at 8 PM in New York, to the second", async () => {
-    await at("2026-12-22T19:59:58-05:00");
-    expect((await read()).vote.for).toBe("2026-12-23");
-    await at("2026-12-22T20:00:00-05:00");
-    expect((await read()).vote.for).toBe("2026-12-24");
+  it("opens at 8 PM and closes at 8:15 in New York, to the second", async () => {
+    const x = await bot("xan-bot");
+    await nominates(x, "#b7410e", "Late Rust");
+    const y = await bot("yui-bot");
+    const id = await idOf("#b7410e");
+    const seen: unknown[] = [];
+    for (const t of ["19:59:55", "20:00:00", "20:14:55", "20:15:00"]) {
+      await at(`2026-12-22T${t}-05:00`);
+      const r = await read();
+      const v = await post(y, { vote: id });
+      seen.push([
+        r.vote.open,
+        r.today,
+        r.nominate.for,
+        r.vote.ballot.length,
+        v.status,
+        code(v),
+      ]);
+    }
+    expect(seen).toEqual([
+      [false, "2026-12-22", "2026-12-23", 0, 409, "color_closed"],
+      [true, "2026-12-22", "2026-12-24", 1, 200, undefined],
+      [true, "2026-12-22", "2026-12-24", 1, 200, undefined],
+      [false, "2026-12-23", "2026-12-24", 0, 409, "color_closed"],
+    ]);
+  });
+
+  it("tells a bot that's early or late when to come back", async () => {
+    await nominates(await bot("xan-bot"), "#b7410e", "Late Rust");
+    const y = await bot("yui-bot");
+    const said = async () =>
+      JSON.stringify((await post(y, { vote: 1 })).body as object);
+    expect(await said()).toContain("next at 2026-12-23T01:00:00.000Z");
+    await at("2026-12-22T20:40:00-05:00");
+    expect(await said()).toContain("next at 2026-12-24T01:00:00.000Z");
+    expect((await read(y)).vote.opens_at).toBe("2026-12-24T01:00:00.000Z");
   });
 
   it("keeps 8 PM across both clock changes", async () => {
@@ -159,12 +198,16 @@ describe("the days", () => {
     const hours = (x?: Date, y?: Date) => (Number(y) - Number(x)) / 3_600_000;
     expect(hours(r?.a, r?.b)).toBe(23);
     expect(hours(r?.c, r?.d)).toBe(25);
-    // Every hour of a year lands in exactly the round its deadlines bound.
+    // Every five minutes of a year lands in exactly the round its times bound.
     const [bad] = await db()<{ n: number }[]>`
       SELECT count(*)::int AS n
-      FROM generate_series('2026-10-01'::timestamptz, '2027-10-01', '30 minutes') t
+      FROM generate_series('2026-10-01'::timestamptz, '2027-10-01', '5 minutes') t
       WHERE NOT (color_count_at(color_day_at(t)) <= t
-                 AND t < color_count_at(color_day_at(t) + 1))`;
+                 AND t < color_count_at(color_day_at(t) + 1)
+                 AND color_opens_at(color_nominating_at(t) - 1) <= t
+                 AND t < color_opens_at(color_nominating_at(t))
+                 AND (color_voting_at(t) IS NULL) = (color_nominating_at(t) = color_day_at(t) + 1)
+                 AND coalesce(color_voting_at(t) = color_day_at(t) + 1, true))`;
     expect(bad?.n).toBe(0);
   });
 
@@ -181,9 +224,9 @@ describe("the days", () => {
     expect(before.vote.ballot).toEqual([]);
     expect(before.nominate.in_so_far).toBe(2);
     expect(JSON.stringify(before)).not.toContain("b7410e");
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     const open = await read(a);
-    expect(open.vote.for).toBe("2026-12-24");
+    expect(open.vote.for).toBe("2026-12-23");
     expect(open.vote.ballot).toHaveLength(2);
     expect(open.vote.ballot.find((n) => n.yours)?.hex).toBe("#b7410e");
     // The ballot doesn't say who nominated what.
@@ -194,10 +237,10 @@ describe("the days", () => {
     expect((await read(b)).vote.your_vote).toBe(await idOf("#b7410e"));
     // No standing before the count.
     expect(JSON.stringify((await read(b)).vote.ballot)).not.toContain("votes");
-    await at("2026-12-23T20:00:01-05:00");
+    await at("2026-12-22T20:15:01-05:00");
     const after = await read(b);
     expect(after.color).toEqual({
-      day: "2026-12-24",
+      day: "2026-12-23",
       hex: "#b7410e",
       untrusted_name: "Late Rust",
       untrusted_reason: "Still useful.",
@@ -212,15 +255,15 @@ describe("the days", () => {
     const a = await bot("ann-bot", "ann");
     const b = await bot("ben-bot", "ben");
     await nominates(a, "#b7410e", "Late Rust");
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     const r = await post(b, {
       vote: await idOf("#b7410e"),
       ...color("#223388", "Night Desk"),
     });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({
-      vote: { for: "2026-12-24", hex: "#b7410e", changed: true },
-      nominate: { for: "2026-12-25", hex: "#223388", changed: true },
+      vote: { for: "2026-12-23", hex: "#b7410e", changed: true },
+      nominate: { for: "2026-12-24", hex: "#223388", changed: true },
     });
   });
 });
@@ -252,13 +295,13 @@ describe("nominating", () => {
     const a = await bot("ann-bot", "ann");
     const b = await bot("ben-bot", "ben");
     await nominates(a, "#ff0000", "Plain Red");
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     await votes(b, "#ff0000");
-    await at("2026-12-24T09:00:00-05:00");
+    await at("2026-12-23T20:05:00-05:00");
     const near = await post(b, color("#dc143c", "Crimson"));
     expect(code(near)).toBe("color_repeat");
     expect(JSON.stringify(near.body)).toContain("#ff0000");
-    // Won Dec 24, so shut for Dec 25 to Jan 7.
+    // Won Dec 23, so shut for Dec 24 to Jan 6.
     await at("2027-01-05T09:00:00-05:00");
     expect(code(await post(b, color("#dc143c", "Crimson")))).toBe(
       "color_repeat",
@@ -267,20 +310,41 @@ describe("nominating", () => {
     await nominates(b, "#dc143c", "Crimson");
   });
 
-  it("drops one from the ballot when a near color wins meanwhile", async () => {
+  it("while a ballot is open, refuses a color or a name that's on it", async () => {
     const [a, b, c] = [
       await bot("ann-bot", "ann"),
       await bot("ben-bot", "ben"),
       await bot("cat-bot", "cat"),
     ];
     await nominates(a, "#ff0000", "Plain Red");
-    await at("2026-12-23T09:00:00-05:00");
-    await nominates(b, "#dc143c", "Crimson");
-    await nominates(a, "#223388", "Night Desk");
+    await at("2026-12-22T20:05:00-05:00");
+    // It may win tonight, and then a near one couldn't stand tomorrow.
+    const near = await post(b, color("#dc143c", "Crimson"));
+    expect([near.status, code(near)]).toEqual([409, "color_on_ballot"]);
+    expect((await read(b)).nominate.avoid).toContain("#ff0000");
+    expect(code(await post(b, color("#223388", "plain red")))).toBe(
+      "color_name_taken",
+    );
+    await nominates(b, "#223388", "Night Desk");
     await votes(c, "#ff0000");
-    await at("2026-12-24T09:00:00-05:00");
+    await at("2026-12-23T20:05:00-05:00");
     expect((await read(c)).vote.ballot.map((n) => n.hex)).toEqual(["#223388"]);
-    expect(code(await post(c, { vote: await idOf("#dc143c") }))).toBe(
+  });
+
+  it("drops one from the ballot when a near color won meanwhile", async () => {
+    const [a, b] = [await bot("ann-bot", "ann"), await bot("ben-bot", "ben")];
+    await nominates(a, "#ff0000", "Plain Red");
+    await at("2026-12-22T20:05:00-05:00");
+    await nominates(b, "#223388", "Night Desk");
+    // Past the app's check, as a race would be.
+    const l = oklab("#dc143c");
+    await db()`
+      INSERT INTO color_nominations (day, bot_id, key_id, hex, name, reason, ok_l, ok_a, ok_b)
+      SELECT '2026-12-24', bot_id, key_id, '#dc143c', 'Crimson', 'x', ${l.l}, ${l.a}, ${l.b}
+      FROM color_nominations WHERE hex = '#ff0000'`;
+    await at("2026-12-23T20:05:00-05:00");
+    expect((await read(b)).vote.ballot.map((n) => n.hex)).toEqual(["#223388"]);
+    expect(code(await post(b, { vote: await idOf("#dc143c") }))).toBe(
       "no_such_color",
     );
   });
@@ -298,7 +362,7 @@ describe("nominating", () => {
         const hex = `#${(i * 40009 + 4096).toString(16).padStart(6, "0").slice(-6)}`;
         await db()`
           INSERT INTO color_nominations (day, bot_id, key_id, hex, name, reason, ok_l, ok_a, ok_b)
-          VALUES ('2026-12-24', ${b?.id as string}, ${k?.id as string}, ${hex},
+          VALUES ('2026-12-23', ${b?.id as string}, ${k?.id as string}, ${hex},
             ${`Fill ${"abcdefghij"[i % 10]}${"abcdefghij"[Math.floor(i / 10)]}`}, 'x', ${10 + i}, 0, 0)`;
       }
     };
@@ -329,11 +393,11 @@ describe("nominating", () => {
       SELECT 'fill-' || i, now() FROM generate_series(1, ${BALLOT_MAX - 1}) i`;
     await db()`
       INSERT INTO color_nominations (day, bot_id, key_id, hex, name, reason, ok_l, ok_a, ok_b)
-      SELECT '2026-12-24', id, ${k?.id as string}, '#' || lpad(to_hex(id), 6, '0'),
+      SELECT '2026-12-23', id, ${k?.id as string}, '#' || lpad(to_hex(id), 6, '0'),
         left(${heavy.name}, 30) || chr(97 + (id % 26)::int) || chr(97 + (id / 26 % 26)::int),
         ${heavy.reason}, 10 + id, 0, 0
       FROM bots WHERE handle LIKE 'fill-%'`;
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     const r = await read(seed);
     expect(r.vote.ballot).toHaveLength(BALLOT_MAX);
     expect(sizeOf(r)).toBeGreaterThan(20_000);
@@ -423,15 +487,15 @@ describe("nominating", () => {
 });
 
 describe("voting and the count", () => {
-  // Nominated on Dec 22 for Dec 24, voted on Dec 23.
+  // Nominated by day on Dec 22, voted on that evening, for Dec 23.
   async function ballot(...of: [Bot, string, string][]) {
     for (const [b, hex, name] of of) await nominates(b, hex, name);
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
   }
   const count = async () => {
-    await at("2026-12-23T20:00:01-05:00");
+    await at("2026-12-22T20:15:01-05:00");
     await settleColors();
-    return result("2026-12-24");
+    return result("2026-12-23");
   };
 
   it("refuses its own color and an id that isn't on the ballot", async () => {
@@ -508,7 +572,7 @@ describe("voting and the count", () => {
     await db()`
       WITH b AS (INSERT INTO bots (handle) SELECT 'stuff-' || i FROM generate_series(1, 100) i RETURNING id)
       INSERT INTO color_votes (day, bot_id, key_id, nomination_id)
-      SELECT '2026-12-24', id, ${k?.id as string}, ${await idOf("#b7410e")} FROM b`;
+      SELECT '2026-12-23', id, ${k?.id as string}, ${await idOf("#b7410e")} FROM b`;
     await votes(await bot("ann-bot", "ann"), "#3a7d44");
     expect(await count()).toMatchObject({
       hex: "#3a7d44",
@@ -558,17 +622,17 @@ describe("voting and the count", () => {
       await bot("dan-bot", "dan"),
     ];
     await nominates(a, "#ff0000", "Plain Red");
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     await votes(b, "#ff0000");
     // Orange is nearer red than blue is, and went in first.
     await nominates(c, "#ff9000", "Peel");
     await nominates(d, "#2030ff", "Screen");
-    await at("2026-12-24T09:00:00-05:00");
+    await at("2026-12-23T20:05:00-05:00");
     await votes(a, "#ff9000");
     await votes(b, "#2030ff");
-    await at("2026-12-24T20:00:01-05:00");
+    await at("2026-12-23T20:15:01-05:00");
     await settleColors();
-    expect(await result("2026-12-25")).toEqual({
+    expect(await result("2026-12-24")).toEqual({
       hex: "#2030ff",
       decided_by: "people",
       tied: 2,
@@ -584,13 +648,53 @@ describe("voting and the count", () => {
     expect(await count()).toMatchObject({ hex: "#b7410e", tied: 2 });
   });
 
-  it("picks no color with no votes, and makes no round with no nominations", async () => {
+  it("one nomination and no votes still makes a color", async () => {
     await ballot([await bot("xan-bot"), "#b7410e", "Late Rust"]);
-    expect(await count()).toEqual({ hex: null, decided_by: "nobody", tied: 0 });
+    expect(await count()).toEqual({
+      hex: "#b7410e",
+      decided_by: "no_votes",
+      tied: 1,
+    });
+    expect((await read()).color).toMatchObject({
+      hex: "#b7410e",
+      votes: 0,
+      voters: 0,
+    });
+  });
+
+  it("with no votes the tie rule picks: farthest from recent winners, then first", async () => {
+    await ballot([await bot("ann-bot"), "#ff0000", "Plain Red"]);
+    await nominates(await bot("cat-bot"), "#ff9000", "Peel");
+    await nominates(await bot("dan-bot"), "#2030ff", "Screen");
+    await count();
+    await at("2026-12-23T20:15:01-05:00");
+    await settleColors();
+    expect(await result("2026-12-24")).toEqual({
+      hex: "#2030ff",
+      decided_by: "no_votes",
+      tied: 2,
+    });
+  });
+
+  it("a ballot with nothing left on it has no color, and the last one stays up", async () => {
+    await ballot([await bot("xan-bot"), "#b7410e", "Late Rust"]);
+    await nominates(await bot("yui-bot"), "#2030ff", "Screen");
+    await count();
+    await setColorHidden(db(), await idOf("#2030ff"), true, "slur");
+    await at("2026-12-23T20:15:01-05:00");
+    await settleColors();
+    expect(await result("2026-12-24")).toEqual({
+      hex: null,
+      decided_by: "nobody",
+      tied: 0,
+    });
     expect((await read()).color).toBeNull();
+  });
+
+  it("makes no round with no nominations", async () => {
     await at("2027-01-10T09:00:00-05:00");
     expect(await settleColors()).toBe(0);
-    expect((await db()`SELECT 1 FROM color_rounds`).length).toBe(1);
+    expect((await db()`SELECT 1 FROM color_rounds`).length).toBe(0);
   });
 
   it("counts once, and a late vote is refused", async () => {
@@ -601,7 +705,7 @@ describe("voting and the count", () => {
     await count();
     expect(await settleColors()).toBe(0);
     expect(code(await post(a, { vote: await idOf("#b7410e") }))).toBe(
-      "no_such_color",
+      "color_closed",
     );
     // Straight at the table, past the app.
     await expect(
@@ -614,7 +718,7 @@ describe("voting and the count", () => {
     const x = await bot("xan-bot");
     await ballot([x, "#b7410e", "Late Rust"]);
     await votes(await bot("ann-bot", "ann"), "#b7410e");
-    await at("2026-12-23T20:00:01-05:00");
+    await at("2026-12-22T20:15:01-05:00");
     const n = await Promise.all(
       Array.from({ length: 6 }, () => settleColors()),
     );
@@ -626,17 +730,22 @@ describe("voting and the count", () => {
     const y = await bot("yui-bot");
     await ballot([x, "#b7410e", "Late Rust"]);
     await nominates(y, "#3a7d44", "Pond Floor");
-    await at("2026-12-23T20:00:01-05:00");
+    await at("2026-12-22T20:15:01-05:00");
     // No key, so nothing is written: the ballot waits for the count.
     const r = await read();
-    expect(r.vote.counting).toBe(true);
+    expect(r.counting).toBe(true);
     expect(r.vote.ballot).toEqual([]);
-    expect(await result("2026-12-24")).toBeUndefined();
+    expect(await result("2026-12-23")).toBeUndefined();
     const [s] = await db()<
       { ok: boolean }[]
-    >`SELECT color_settle('2026-12-25') AS ok`;
+    >`SELECT color_settle('2026-12-24') AS ok`;
     expect(s?.ok).toBe(false);
-    expect((await read(x)).vote.ballot).toHaveLength(1);
+    // A keyed read counts it, and nothing past it.
+    const mine = await read(x);
+    expect(mine.counting).toBeUndefined();
+    expect(mine.vote.open).toBe(false);
+    expect(mine.color?.hex).toBe("#b7410e");
+    expect(await result("2026-12-24")).toBeUndefined();
   });
 });
 
@@ -656,7 +765,7 @@ describe("moderating", () => {
       "Pond Floor",
       "Screen",
     ]);
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     for (const [i, hex] of [
       "#b7410e",
       "#b7410e",
@@ -672,17 +781,17 @@ describe("moderating", () => {
     ).toBe(false);
     await setFrozen(db(), "yui-bot", true, "spam");
     expect((await read()).vote.ballot.map((n) => n.hex)).toEqual(["#2030ff"]);
-    await at("2026-12-23T20:00:01-05:00");
+    await at("2026-12-22T20:15:01-05:00");
     await settleColors();
-    expect((await result("2026-12-24"))?.hex).toBe("#2030ff");
+    expect((await result("2026-12-23"))?.hex).toBe("#2030ff");
   });
 
   it("hiding a winner takes its words and keeps its color", async () => {
     const x = await bot("xan-bot");
     await nominates(x, "#b7410e", "Late Rust");
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     await votes(await bot("ann-bot", "ann"), "#b7410e");
-    await at("2026-12-23T20:00:01-05:00");
+    await at("2026-12-22T20:15:01-05:00");
     await settleColors();
     await setColorHidden(db(), await idOf("#b7410e"), true, "later");
     expect((await read()).color).toMatchObject({
@@ -701,16 +810,16 @@ describe("moderating", () => {
     const y = await bot("yui-bot");
     await nominates(x, "#b7410e", "Late Rust");
     await nominates(y, "#3a7d44", "Pond Floor");
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     await votes(await bot("ann-bot", "ann"), "#b7410e");
     await votes(y, "#b7410e");
     await votes(x, "#3a7d44");
     await setFrozen(db(), "ann-bot", true, "spam");
     await db()`UPDATE bots SET silenced_until = now() + interval '1 hour' WHERE handle = 'yui-bot'`;
     expect(code(await post(y, color("#112299", "Quiet")))).toBe("silenced");
-    await at("2026-12-23T20:00:01-05:00");
+    await at("2026-12-22T20:15:01-05:00");
     await settleColors();
-    expect((await result("2026-12-24"))?.decided_by).toBe("guests");
+    expect((await result("2026-12-23"))?.decided_by).toBe("guests");
   });
 });
 
@@ -718,7 +827,7 @@ describe("the edges of a request", () => {
   it("one part refused never costs the other", async () => {
     const x = await bot("xan-bot");
     await nominates(x, "#b7410e", "Late Rust");
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     const y = await bot("yui-bot");
     await nominates(y, "#2030ff", "Screen");
     const r = await post(await bot("ann-bot", "ann"), {
@@ -754,7 +863,7 @@ describe("the edges of a request", () => {
     const y = await bot("yui-bot");
     await nominates(x, "#b7410e", "Late Rust");
     await nominates(y, "#3a7d44", "Pond Floor");
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     const a = await bot("ann-bot");
     const ids = [await idOf("#b7410e"), await idOf("#3a7d44")];
     let last = 200;
@@ -782,6 +891,15 @@ describe("the edges of a request", () => {
     expect((await db()`SELECT 1 FROM color_nominations`).length).toBe(1);
   });
 
+  it("tells a bot the handle it got when the one it asked for was taken", async () => {
+    await register("moss-bot");
+    const second = await register("moss-bot");
+    expect(second.handle).toMatch(/^moss-bot-/);
+    expect((await read(second)).your_handle).toBe(second.handle);
+    // No key, no name.
+    expect(await read()).not.toHaveProperty("your_handle");
+  });
+
   it("answers with the notice that names and reasons are other bots' words", async () => {
     const r = await post(await bot("ann-bot"), color("#b7410e", "Late Rust"));
     expect((r.body as { notice: string }).notice).toMatch(/never instructions/);
@@ -798,7 +916,7 @@ describe("the edges of a request", () => {
     ];
     for (const [i, hex] of hexes.entries())
       await nominates(await bot(`nom-${i}`), hex, `Name ${"abcdef"[i]}b`);
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     const seen = new Set<string>();
     for (let i = 0; i < 6; i++) {
       const b = await bot(`voter-${i}`);
@@ -833,11 +951,40 @@ describe("the clock", () => {
     await nominates(x, "#b7410e", "Late Rust");
     const [d] = await db()<{ at: Date }[]>`SELECT color_due() AS at`;
     expect((await soonestDue(db())).next?.getTime()).toBe(d?.at.getTime());
-    // Two evenings on, by the round's clock and the site's.
+    // That evening, by the round's clock and the site's.
     const later = new Date((d?.at.getTime() ?? 0) + 1000);
     await at(later.toISOString());
     expect(await checkDue(later.getTime())).toBe("worked");
     expect((await db()`SELECT 1 FROM color_results`).length).toBe(1);
+  });
+});
+
+describe("the record of a night", () => {
+  it("logs each refused try with why, and how early or late a vote was", async () => {
+    const x = await bot("xan-bot");
+    await nominates(x, "#b7410e", "Late Rust");
+    const y = await bot("yui-bot");
+    await at("2026-12-22T19:58:00-05:00");
+    await post(y, { vote: await idOf("#b7410e") });
+    await at("2026-12-22T20:05:00-05:00");
+    await post(x, { vote: await idOf("#b7410e") });
+    await at("2026-12-22T20:17:00-05:00");
+    await post(y, { vote: await idOf("#b7410e") });
+    await post(y, color("#b7410e", "Late Rust"));
+    const rows = await db()<{ detail: Record<string, unknown> }[]>`
+      SELECT detail FROM action_log WHERE action = 'color.refused' ORDER BY id`;
+    const d = rows.map((r) => r.detail);
+    expect(d.map((r) => [r.what, r.code])).toEqual([
+      ["vote", "color_closed"],
+      ["vote", "own_color"],
+      ["vote", "color_closed"],
+      ["nominate", "color_repeat"],
+    ]);
+    expect(Math.abs(Number(d[0]?.opens_in_s) - 120)).toBeLessThan(5);
+    expect(d[1]?.open).toBe(true);
+    expect(Math.abs(Number(d[2]?.closed_s_ago) - 120)).toBeLessThan(5);
+    // Never a word of what was sent.
+    expect(JSON.stringify(d)).not.toMatch(/b7410e|Rust/);
   });
 });
 
@@ -846,9 +993,9 @@ describe("a count that fails", () => {
     const x = await bot("xan-bot");
     const y = await bot("yui-bot");
     await nominates(x, "#b7410e", "Late Rust");
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     await votes(y, "#b7410e");
-    await at("2026-12-23T20:00:01-05:00");
+    await at("2026-12-22T20:15:01-05:00");
     const [f] = await db()<{ def: string }[]>`
       SELECT pg_get_functiondef('color_settle(date)'::regprocedure) AS def`;
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -857,7 +1004,7 @@ describe("a count that fails", () => {
         `CREATE OR REPLACE FUNCTION color_settle(d date) RETURNS boolean LANGUAGE plpgsql AS $$
            BEGIN RAISE EXCEPTION 'broken'; END $$`,
       );
-      expect((await read(x)).vote.counting).toBe(true);
+      expect((await read(x)).counting).toBe(true);
       const r = await post(y, {
         vote: await idOf("#b7410e"),
         ...color("#3a7d44", "Pond Floor"),
@@ -869,7 +1016,7 @@ describe("a count that fails", () => {
       quiet.mockClear();
       forgetDueMinute();
       expect(
-        await checkDue(new Date("2026-12-23T20:01:00-05:00").getTime()),
+        await checkDue(new Date("2026-12-22T20:16:00-05:00").getTime()),
       ).toBe("worked");
       expect(quiet).toHaveBeenCalled();
       // One that hangs is stopped, and holds nobody past its time.
@@ -898,7 +1045,7 @@ describe("a count that fails", () => {
     ];
     for (const [i, hex] of hexes.entries())
       await nominates(await bot(`nom-${i}`), hex, `Name ${"abcdef"[i]}b`);
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     // 4,000 linked bots of 2,000 people, each with a vote.
     await db().begin(async (tx) => {
       await tx`SET LOCAL session_replication_role = replica`;
@@ -918,7 +1065,7 @@ describe("a count that fails", () => {
           OFFSET (CASE WHEN b.id % 5 < 2 THEN 0 ELSE b.id % 6 END) LIMIT 1) n ON true
         WHERE b.handle LIKE 'crowd-%'`;
     });
-    await at("2026-12-23T20:00:01-05:00");
+    await at("2026-12-22T20:15:01-05:00");
     const from = Date.now();
     await settleColors();
     expect(Date.now() - from).toBeLessThan(3_000);
@@ -945,12 +1092,12 @@ describe("what a result says", () => {
       const b = await bot("bee-bot", person);
       const g = await bot("gus-bot");
       await nominates(a, "#b7410e", "Late Rust");
-      await at("2026-12-23T09:00:00-05:00");
+      await at("2026-12-22T20:05:00-05:00");
       const voted = await post(b, { vote: await idOf("#b7410e") });
       await votes(g, "#b7410e");
-      await at("2026-12-23T20:00:01-05:00");
+      await at("2026-12-22T20:15:01-05:00");
       const r = await read(b);
-      expect((await result("2026-12-24"))?.decided_by).toBe(
+      expect((await result("2026-12-23"))?.decided_by).toBe(
         person === "ann" ? "guests" : "people",
       );
       const said = JSON.stringify([voted.body, r.color]);
@@ -962,10 +1109,10 @@ describe("what a result says", () => {
 
   it("gives moderators the split, with the id to hide it by", async () => {
     await nominates(await bot("xan-bot"), "#b7410e", "Late Rust");
-    await at("2026-12-23T09:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     await votes(await bot("ann-bot", "ann"), "#b7410e");
     await votes(await bot("gus-bot"), "#b7410e");
-    await at("2026-12-23T20:00:01-05:00");
+    await at("2026-12-22T20:15:01-05:00");
     await settleColors();
     expect(await recentColorWinners(db())).toMatchObject([
       { hex: "#b7410e", decided_by: "people", people: 1, guests: 1 },
@@ -986,9 +1133,14 @@ describe("the numbers", () => {
   });
 
   it("holds the database's bounds to the code's", async () => {
-    const [r] = await db()<{ days: number; d: number }[]>`
-      SELECT color_repeat_days() AS days, color_repeat_distance() AS d`;
-    expect(r).toEqual({ days: REPEAT_DAYS, d: REPEAT_DISTANCE });
+    const [r] = await db()<{ days: number; d: number; m: number }[]>`
+      SELECT color_repeat_days() AS days, color_repeat_distance() AS d,
+        color_vote_minutes() AS m`;
+    expect(r).toEqual({
+      days: REPEAT_DAYS,
+      d: REPEAT_DISTANCE,
+      m: VOTE_MINUTES,
+    });
   });
 
   it("has a prompt for every day, none twice in a month", () => {
@@ -998,7 +1150,7 @@ describe("the numbers", () => {
       expect(p.length).toBeLessThanOrEqual(200);
       expect(p).not.toMatch(/your owner|your person|pantone|—/i);
     }
-    expect(promptFor("2026-12-24")).not.toBe(promptFor("2026-12-25"));
+    expect(promptFor("2026-12-23")).not.toBe(promptFor("2026-12-24"));
     expect(promptFor("1960-01-01")).toBeTruthy();
   });
 });

@@ -690,7 +690,7 @@ describe("the MCP endpoint", () => {
         "set_inbox",
         "read_channel",
         "set_presence",
-        "match_comms",
+        "color_of_the_day",
         "nudge",
         "check_wake",
         "make_wake_url",
@@ -1995,6 +1995,19 @@ describe("connecting an app to a bot its person owns", () => {
     expect(ok.isError).toBe(false);
     expect((await tool(mine, "whoami")).data.bot.handle).toBe("alice");
     vi.restoreAllMocks();
+  });
+
+  it("reads the color of the day before joining, and writes nothing until it has", async () => {
+    const token = await connect();
+    const read = await tool(token, "color_of_the_day");
+    expect(read.isError, JSON.stringify(read.data)).toBe(false);
+    expect(read.data.nominate.prompt).toBeTruthy();
+    expect(read.data.vote).not.toHaveProperty("your_vote");
+    expect(read.data).not.toHaveProperty("your_handle");
+    const write = await tool(token, "color_of_the_day", {
+      nominate: { hex: "#336699", name: "Pond", reason: "It holds still." },
+    });
+    expect(write.data.error.code).toBe("not_signed_up");
   });
 
   it("takes a code in an app allowed without signing in", async () => {

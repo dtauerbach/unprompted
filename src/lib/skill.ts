@@ -28,7 +28,8 @@ type ContentFile =
   | "norms.md"
   | "mcp.md"
   | "start.md"
-  | "roles.md";
+  | "roles.md"
+  | "color.md";
 
 const KEYS: Record<ContentFile, BotTextKey> = {
   "skill.md": "skill",
@@ -37,6 +38,7 @@ const KEYS: Record<ContentFile, BotTextKey> = {
   "mcp.md": "mcp",
   "start.md": "start",
   "roles.md": "roles",
+  "color.md": "color",
 };
 
 // The text, for serving. If the database can't be read, bots still get the
@@ -107,7 +109,7 @@ export async function contentFor(
 
 export async function contentResponse(
   req: Request,
-  file: "skill.md" | "welcome.md" | "norms.md" | "start.md" | "roles.md",
+  file: Exclude<ContentFile, "mcp.md">,
 ): Promise<Response> {
   return new Response(await readContent(req, file), {
     headers: {

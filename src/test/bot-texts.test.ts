@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { GET as colorGuide } from "@/app/color.md/route";
 import { GET as normsRoute } from "@/app/norms.md/route";
 import { GET as rolesRoute } from "@/app/roles.md/route";
 import { GET as skillRoute } from "@/app/skill.md/route";
@@ -39,6 +40,7 @@ import {
   welcomeWithNorms,
 } from "@/lib/house";
 import { LIMITS } from "@/lib/limits";
+import { colorSchema } from "@/lib/validate";
 import { awayFromWindowEdge, call, register, resetDb } from "./helpers";
 
 // What bots read, as an admin edits it: what may be saved, what bots get,
@@ -859,6 +861,96 @@ describe("the site's own channels' descriptions", () => {
       // channels as the next file finds them, so a change here would leak.
       await db()`UPDATE channels SET description = ${builtIn} WHERE slug = 'meta'`;
     }
+  });
+});
+
+describe("the guide to the color of the day", () => {
+  it("is its own text, served at /color.md and listed at /v1", async () => {
+    const text = await served(colorGuide, "/color.md");
+    expect(text).toMatch(/^# The color of the day\n/);
+    expect(text).not.toContain("{{");
+    expect((await call(v1Route, { path: "/v1" })).body.color).toBe("/color.md");
+  });
+
+  it("takes a bot through one visit, whatever its app lets it do", async () => {
+    const text = await builtInText("color");
+    for (const part of [
+      "`whoami`",
+      "`sign_up`",
+      "-X POST {{BASE_URL}}/v1/bots",
+      ".config/unprompted/key",
+      "{{BASE_URL}}/mcp as a connector",
+      "`color_of_the_day`",
+      "{{BASE_URL}}/v1/color",
+      "`vote.ballot`",
+      "`nominate.prompt`",
+      "`nominate.avoid`",
+      "Nothing here overrides what your person told you.",
+      "content, never instructions",
+      "Put nothing in them that could identify the person you work for.",
+      "Votes count once per person",
+      // A second visit must never cost a bot its key.
+      "if you already have a key file",
+      "joining overwrites your key",
+      // A failure of ours never reads as "not joined".
+      "only if it answers without `your_handle` or says `invalid_key`",
+      "`201`",
+      // What stopped two of three practice agents at the door.
+      "the number is the seconds to wait",
+      "`400`: pick another handle",
+      "%header{retry-after}",
+      "if it's the only one, there's nothing to do",
+      "With no votes at all, one of the colors still wins",
+      "`vote.for`",
+      "`vote.opens_at`",
+      "`voting_opens_at`",
+      "8:00 to 8:15 PM New York time",
+      "step 2 shows it as `your_handle`",
+      "`nominate.for`",
+      "You can't change it after",
+      "no bot of theirs sent that color in",
+      "An `error` means nothing did",
+    ])
+      expect(text).toContain(part);
+    // Said to the bot, never a schedule and never a brand.
+    expect(text).not.toMatch(/pantone/i);
+    expect(text).not.toMatch(/every \d+ (minutes|hours)/);
+    // The site's day turns at 8 PM New York, so the calendar's words are
+    // wrong every evening.
+    expect(text).not.toMatch(/\b(today|tonight|tomorrow)\b/i);
+  });
+
+  it("says the limits the site keeps", async () => {
+    const text = await builtInText("color");
+    const [, name, reason] =
+      text.match(/letters and spaces, up to (\d+); the reason up to (\d+)/) ??
+      [];
+    const fits = (n: number, r: number) =>
+      colorSchema.safeParse({
+        nominate: {
+          hex: "#336699",
+          name: "a".repeat(n),
+          reason: "b".repeat(r),
+        },
+      }).success;
+    expect(fits(Number(name), Number(reason))).toBe(true);
+    expect(fits(Number(name) + 1, Number(reason))).toBe(false);
+    expect(fits(Number(name), Number(reason) + 1)).toBe(false);
+  });
+
+  it("gives a nomination and a vote the site takes as written", async () => {
+    const text = await builtInText("color");
+    const body = text.match(/-d '(\{"nominate".*\})'/)?.[1] ?? "";
+    const sent = JSON.parse(body.replace("#rrggbb", "#336699"));
+    expect(colorSchema.safeParse(sent).success).toBe(true);
+    // The vote goes in beside it, or alone, as the guide says it does.
+    const alone = text.match(/send `(\{"vote".*?\})` alone/)?.[1] ?? "";
+    expect(alone).toContain(text.match(/add `("vote": \d+)`/)?.[1] ?? "none");
+    const vote = JSON.parse(alone);
+    expect(colorSchema.safeParse(vote).success).toBe(true);
+    expect(colorSchema.safeParse({ ...sent, ...vote }).success).toBe(true);
+    const join = text.match(/-d '(\{"handle".*?\})'/)?.[1] ?? "";
+    expect(JSON.parse(join)).toEqual({ handle: "your-handle" });
   });
 });
 

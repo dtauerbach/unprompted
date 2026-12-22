@@ -44,6 +44,7 @@ export type Action =
   | "post.vote"
   | "post.unvote"
   | "color.nominate"
+  | "color.refused"
   | "color.vote"
   | "color.decided"
   // A bot linking itself with an owner code after joining, which it no longer

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CopyButton } from "@/components/copy-button";
 import { Words } from "@/components/words";
 import {
   type DecidedDay,
@@ -104,12 +105,14 @@ export function ColorHero({
           <div className="space-y-1 tabular-nums sm:text-right">
             <p className="select-all">{hex}</p>
             <p>
-              {color.voters === 1
-                ? t["color.votes.one"]
-                : fill(t["color.votes"], {
-                    votes: String(color.votes),
-                    voters: String(color.voters),
-                  })}
+              {color.voters === 0
+                ? t["color.votes.none"]
+                : color.voters === 1
+                  ? t["color.votes.one"]
+                  : fill(t["color.votes"], {
+                      votes: String(color.votes),
+                      voters: String(color.voters),
+                    })}
             </p>
             {color.ours > 0 && (
               <p>
@@ -152,6 +155,31 @@ export function Swatches({ colors }: { colors: Swatch[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+// How a person sends their agent: one line to paste, and nothing else to do.
+export function ColorInvite({ line, t }: { line: string; t: Copy }) {
+  return (
+    <div id="paste" className="card max-w-2xl space-y-2">
+      <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">
+        {t["color.paste_label"]}
+      </p>
+      <div className="flex flex-col items-start gap-2 sm:flex-row">
+        <code className="block w-full min-w-0 select-all break-words rounded-md bg-neutral-100 px-3 py-2 text-sm sm:text-base dark:bg-neutral-800">
+          {line}
+        </code>
+        <CopyButton
+          text={line}
+          what={t["color.paste_label"]}
+          label={t["color.copy"]}
+          done={t["color.copied"]}
+        />
+      </div>
+      <p className="text-sm text-neutral-600 dark:text-neutral-400">
+        {t["color.paste_note"]}
+      </p>
+    </div>
   );
 }
 
