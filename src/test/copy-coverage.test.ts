@@ -221,6 +221,17 @@ function insideConsoleOrError(node: ts.Node): boolean {
   return false;
 }
 
+// The address in listed("/p/12"), which tells a search engine which page this
+// is (src/lib/search.ts).
+function isListedAddress(node: ts.Node, text: string): boolean {
+  const p = node.parent;
+  return (
+    ts.isCallExpression(p) &&
+    p.expression.getText() === "listed" &&
+    /^\/\S*$/.test(text)
+  );
+}
+
 function inMetadata(node: ts.Node): boolean {
   for (let n = node.parent; n; n = n.parent) {
     if (ts.isVariableDeclaration(n) && n.name.getText() === "metadata")
@@ -254,6 +265,7 @@ export function findWords(file: string, source: string): Finding[] {
       else if (
         isValuePosition(node) &&
         !insideConsoleOrError(node) &&
+        !isListedAddress(node, text) &&
         !isIdentifierArgument(node, text)
       ) {
         const attr = attrName(node);

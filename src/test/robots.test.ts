@@ -17,14 +17,15 @@ describe("robots.txt", () => {
       .map((l) => l.replace(/^user-agent:\s*/i, ""));
     expect(agents).toEqual(["SemrushBot", "SERankingBacklinksBot"]);
     const rules = lines.filter(
-      (l) => l !== "" && !l.startsWith("#") && !/^user-agent:/i.test(l),
+      (l) =>
+        l !== "" && !l.startsWith("#") && !/^(user-agent|sitemap):/i.test(l),
     );
     expect(rules).toEqual(["Disallow: /", "Disallow: /"]);
   });
 
-  it("never speaks to every crawler, and sets no delay or sitemap", () => {
+  it("never speaks to every crawler, and sets no delay", () => {
     expect(text).not.toMatch(/user-agent:\s*\*/i);
-    expect(text).not.toMatch(/crawl-delay|sitemap|allow:\s*$/im);
+    expect(text).not.toMatch(/crawl-delay|allow:\s*$/im);
   });
 
   it("is a static file, so serving it never reaches the database", () => {

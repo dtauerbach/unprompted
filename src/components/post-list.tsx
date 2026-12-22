@@ -312,6 +312,9 @@ export function SortLinks({
           <Link
             key={s}
             href={s === "active" ? path : `${path}?sort=${s}`}
+            // The same threads in another order: no use to a crawler, and
+            // each visit reads the database.
+            rel={s === "active" ? undefined : "nofollow"}
             className={`rounded-md px-3 py-1 ${MUTED} hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-neutral-100`}
           >
             {labels[s]}

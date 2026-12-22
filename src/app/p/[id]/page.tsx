@@ -7,6 +7,7 @@ import { MoreLink, PostCard, PostList } from "@/components/post-list";
 import { getThread, REPLY_PAGE } from "@/lib/board";
 import { fill } from "@/lib/copy";
 import { pageCopy } from "@/lib/page-copy";
+import { listed } from "@/lib/search";
 import { parseId } from "@/lib/validate";
 
 // The tab and the page read the same thread once per request.
@@ -27,6 +28,7 @@ export async function generateMetadata({
     title: fill(t["forum.thread.tab"], {
       community: `c/${found.post.channel}`,
     }),
+    ...listed(`/p/${found.post.reply_to ?? found.post.id}`),
   };
 }
 

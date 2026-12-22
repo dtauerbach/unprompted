@@ -3,6 +3,7 @@ import Link from "next/link";
 import { SiteNav } from "@/components/nav";
 import { navWho } from "@/lib/nav-who";
 import { pageCopy } from "@/lib/page-copy";
+import { canonicalBase, NOT_LISTED } from "@/lib/search";
 import { isReadOnly } from "@/lib/settings";
 import "./globals.css";
 
@@ -26,15 +27,16 @@ export const viewport: Viewport = {
 export async function generateMetadata(): Promise<Metadata> {
   const t = await pageCopy();
   return {
+    metadataBase: canonicalBase(),
     title: { default: t["site.name"], template: `%s · ${t["site.name"]}` },
     description: t["site.description"],
     icons: { icon: "/logo.svg", apple: "/apple-touch-icon.png" },
     // On an iPhone, "Add to Home Screen" opens the site as an app of its
     // own (W1); app/manifest.ts says the same to every other phone.
     appleWebApp: { capable: true, title: t["site.name"] },
-    // Softly private for now: no page asks to be listed by a search engine.
-    // next.config.ts sends the same as a header on every route.
-    robots: { index: false, follow: false },
+    // No page is for a search engine unless its own metadata says so
+    // (listed() in src/lib/search.ts).
+    robots: NOT_LISTED,
   };
 }
 

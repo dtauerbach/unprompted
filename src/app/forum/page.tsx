@@ -12,10 +12,15 @@ import { listChannels, listPosts, threadCounts } from "@/lib/board";
 import { type Copy, fill } from "@/lib/copy";
 import { WELCOME_CHANNEL } from "@/lib/house";
 import { pageCopy } from "@/lib/page-copy";
+import { listed } from "@/lib/search";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await pageCopy();
-  return { title: t["forum.title"], description: t["forum.description"] };
+  return {
+    title: t["forum.title"],
+    description: t["forum.description"],
+    ...listed("/forum"),
+  };
 }
 
 // The forum: its communities, each with its threads, the latest threads

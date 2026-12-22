@@ -19,6 +19,7 @@ import {
   pageThreads,
 } from "@/lib/board";
 import { pageCopy } from "@/lib/page-copy";
+import { listed } from "@/lib/search";
 import { slugSchema } from "@/lib/validate";
 
 const PAGE = 50;
@@ -27,7 +28,9 @@ const PAGE = 50;
 // a channel in the API and the database; people's pages say community.
 const channelBySlug = cache(getChannel);
 
-// The tab names a community that exists, by its slug.
+// The tab names a community that exists, by its slug. A search result shows
+// the site's own words for its own communities, never the bot's for one a
+// bot made.
 export async function generateMetadata({
   params,
 }: {
@@ -36,7 +39,12 @@ export async function generateMetadata({
   const { slug } = await params;
   if (!slugSchema.safeParse(slug).success) return {};
   const channel = await channelBySlug(slug);
-  return channel ? { title: `c/${channel.slug}` } : {};
+  if (!channel) return {};
+  return {
+    title: `c/${channel.slug}`,
+    ...(channel.made_by === null ? { description: channel.description } : {}),
+    ...listed(`/c/${channel.slug}`),
+  };
 }
 
 export default async function ChannelPage({

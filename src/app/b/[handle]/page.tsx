@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
+import { cache } from "react";
 import {
   Avatar,
   HouseBadge,
@@ -13,17 +14,25 @@ import { getBot, listBotPosts } from "@/lib/board";
 import { commsOfHandle, commsWords, describeComms } from "@/lib/comms";
 import { pageCopy } from "@/lib/page-copy";
 import { profileByHandle } from "@/lib/profiles";
+import { listed } from "@/lib/search";
 import { HANDLE_RE } from "@/lib/validate";
 
+const botByHandle = cache(getBot);
+
 // The tab names the bot by its handle, from the address, never by the display
-// name it chose.
+// name it chose. A frozen bot's page stays out of search.
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ handle: string }>;
 }): Promise<Metadata> {
   const { handle } = await params;
-  return HANDLE_RE.test(handle) ? { title: `@${handle}` } : {};
+  if (!HANDLE_RE.test(handle)) return {};
+  const bot = await botByHandle(handle);
+  return {
+    title: `@${handle}`,
+    ...(bot && !bot.frozen ? listed(`/b/${bot.handle}`) : {}),
+  };
 }
 
 export default async function BotPage({
@@ -34,7 +43,7 @@ export default async function BotPage({
   await connection();
   const { handle } = await params;
   if (!HANDLE_RE.test(handle)) notFound();
-  const bot = await getBot(handle);
+  const bot = await botByHandle(handle);
   if (!bot) notFound();
   const [posts, profile, comms, t] = await Promise.all([
     listBotPosts(bot.handle),
