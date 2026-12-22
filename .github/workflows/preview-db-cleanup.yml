@@ -1,8 +1,8 @@
 name: Preview database cleanup
 
 # Each preview runs on its own Neon branch, preview/<git branch>, which Neon's
-# Vercel integration makes from production. This deletes it when its pull
-# request closes, and sweeps up any left over each night, since the Neon plan
+# Vercel integration makes from the empty branch preview-base. This deletes it
+# when its pull request closes, and sweeps up any left over each night, since the Neon plan
 # caps the project's branches. See scripts/preview-branches.ts.
 #
 # Needs the repository secret NEON_API_KEY: a Neon API key scoped to this one

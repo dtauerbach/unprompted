@@ -279,8 +279,9 @@ export async function personPushDevices(
 // clock reads it with the pushes' soonest time (src/lib/due-check.ts), so a
 // notice a round left waiting goes out on a quiet site too.
 // Only the production site sends people notices: any other Vercel deploy's
-// database is a branch of production's, sealed addresses and all, so a
-// preview given the same keys would otherwise reach real people's phones;
+// database holds made-up data (src/lib/preview-base.ts), but were it ever a
+// copy of production's, a preview given the same keys would otherwise reach
+// real people's phones;
 // nor does a production build off Vercel (CI's eval server, or a build run
 // against production's database by hand). A dev server or a test may, at
 // a stand-in (usePersonDeliver) or the network.
