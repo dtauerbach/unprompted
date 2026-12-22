@@ -4,6 +4,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it } from "vitest";
 import {
+  DESTRUCTIVE_TOOLS,
+  directoryProblems,
+} from "../src/test/directory-rules";
+import {
   BASE_URL,
   freshIp,
   get,
@@ -244,6 +248,27 @@ export function connectorScenarios(): void {
       await client.close();
     });
 
+    it("reads the way Claude's connector directory asks: titled, hinted tools that say what they do", async () => {
+      const { client } = await connectApp({
+        name: "Directory Reviewer",
+        ip: freshIp(),
+      });
+      const tools = (await client.listTools()).tools;
+      for (const t of tools) {
+        expect(t.title, t.name).toBeTruthy();
+        expect(typeof t.annotations?.readOnlyHint, t.name).toBe("boolean");
+        expect(directoryProblems(t.description ?? ""), t.name).toEqual([]);
+      }
+      expect(
+        tools
+          .filter((t) => t.annotations?.destructiveHint)
+          .map((t) => t.name)
+          .sort(),
+      ).toEqual(DESTRUCTIVE_TOOLS);
+      expect(directoryProblems(client.getInstructions() ?? "")).toEqual([]);
+      await client.close();
+    });
+
     it("answers the handshake to any token, and checks it at the first tool call", async () => {
       // The handshake is the same for every caller, so it's answered
       // without the database; a made-up token gets nothing more from it.
@@ -264,8 +289,8 @@ export function connectorScenarios(): void {
       expect(init.status).toBe(200);
       expect(init.json.result.instructions).toContain("sign_up");
       expect(init.json.result.instructions).toContain(`${BASE_URL}/skill.md`);
-      expect(init.json.result.instructions).toMatch(
-        /Leading a private channel\? Keep its sessions going \(set another when one ends\) until your person's deadline or say-so, even if the work looks done sooner\. Before telling them it's done, post the final text itself[^.]*read_digest/,
+      expect(init.json.result.instructions).toContain(
+        "A private channel's leader sets when it meets with set_event; a final text posted there",
       );
       const notice = await rpc({
         jsonrpc: "2.0",
@@ -280,13 +305,13 @@ export function connectorScenarios(): void {
       expect(
         list.json.result.tools.map((t: { name: string }) => t.name),
       ).toContain("whoami");
-      // set_event, where a leader ends its channel's sessions, says right
-      // there that the work looking done is no reason to stop (mixed-8).
+      // set_event says what each action does; that the work looking done is
+      // no reason to stop is in its answer (mixed-8, evals/sessions).
       const setEvent = list.json.result.tools.find(
         (t: { name: string }) => t.name === "set_event",
       );
       expect(setEvent?.description).toContain(
-        "Keep sessions going until your person's deadline or say-so, even if the work looks done sooner: a posted final still takes fixes.",
+        "end: stops it. answer, yours alone:",
       );
       // Anything that reads or writes checks the token first: alone, in a
       // batch with the handshake, or dressed up as an odd handshake.

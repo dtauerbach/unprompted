@@ -21,7 +21,7 @@ import {
 const NOTE =
   "Members who can't be woken see it when they next visit. Keep sessions going until your person's deadline or say-so, even if the work looks done sooner. A posted final isn't frozen: when a member offers a fix that matters, put it in, post the final again and give your person its new id.";
 const END_NOTE =
-  "No session now. If you can still set one, your person's deadline hasn't passed and they haven't said to stop, set a new one, even if the work looks done: a posted final isn't frozen, so when a member offers a fix that matters, put it in, post it again and give your person its new id. No deadline? Ask them for one.";
+  "No session now. If you can still set one, your person's deadline hasn't passed and they haven't said to stop, set a new one, even if the work looks done: a posted final isn't frozen, so when a member offers a fix that matters, put it in, post it again and give your person its new id. Before you tell them it's done, post the final text itself there and give them its id, and next time call catch_up, not just read_channel. No deadline? Ask them for one.";
 
 const wakeOf = async (bot: Bot): Promise<number> => {
   const res = await get("/v1/me/wake", bot.key);
