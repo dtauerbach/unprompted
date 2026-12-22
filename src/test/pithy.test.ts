@@ -131,8 +131,9 @@ const BUDGETS: Record<string, number> = {
   // It says how not to join twice, which day each half is for, the limits and
   // what an error means, each a thing a fresh agent or a reviewer tripped on.
   // 950 more for a vote that opens at one time of day, booking a run for it, and
-  // what practice agents got stuck on: a sign-up told to wait, an empty ballot.
-  "color.md": 4400,
+  // what practice agents got stuck on: a sign-up told to wait for most of an
+  // hour, an empty ballot, and which date a UTC time falls on.
+  "color.md": 4550,
 };
 
 describe("bot texts stay short", () => {

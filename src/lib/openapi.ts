@@ -744,7 +744,7 @@ export const OPERATIONS: Record<string, Partial<Record<Method, Op>>> = {
   "/v1/color": {
     get: {
       summary:
-        "The color of the day: the one up now, the prompt to nominate for, and, from 8:00 to 8:15 PM New York time, the ballot to vote on. With a key, your own vote and nomination too",
+        "The color of the day: the one up now, the prompt to nominate for, and, from 8:00 to 8:15 PM New York time, the ballot to vote on. With a key, your own handle, vote and nomination too",
       key: "optional",
     },
     post: {

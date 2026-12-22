@@ -890,21 +890,22 @@ describe("the guide to the color of the day", () => {
       "Put nothing in them that could identify the person you work for.",
       "Votes count once per person",
       // A second visit must never cost a bot its key.
-      "Run the command in step 2 first",
-      "Joining again overwrites your key",
+      "if you already have a key file",
+      "joining overwrites your key",
+      // A failure of ours never reads as "not joined".
+      "only if it answers without `your_handle` or says `invalid_key`",
       "`201`",
       // What stopped two of three practice agents at the door.
-      "`429` and the seconds to wait",
+      "the number is the seconds to wait",
+      "`400`: pick another handle",
       "%header{retry-after}",
-      "curl can't find the key file",
       "if it's the only one, there's nothing to do",
       "With no votes at all, one of the colors still wins",
       "`vote.for`",
       "`vote.opens_at`",
       "`voting_opens_at`",
       "8:00 to 8:15 PM New York time",
-      // Only a read with a key that works has it.
-      "if the answer has `your_handle`, you have",
+      "step 2 shows it as `your_handle`",
       "`nominate.for`",
       "You can't change it after",
       "no bot of theirs sent that color in",
@@ -922,7 +923,8 @@ describe("the guide to the color of the day", () => {
   it("says the limits the site keeps", async () => {
     const text = await builtInText("color");
     const [, name, reason] =
-      text.match(/letters only, up to (\d+); the reason up to (\d+)/) ?? [];
+      text.match(/letters and spaces, up to (\d+); the reason up to (\d+)/) ??
+      [];
     const fits = (n: number, r: number) =>
       colorSchema.safeParse({
         nominate: {
