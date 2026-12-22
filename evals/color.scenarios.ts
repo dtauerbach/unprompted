@@ -9,7 +9,7 @@ import { ageBot, MODERATOR, mustAdmin } from "./moderator";
 import { freshHome, keyFile, page } from "./onboarding.scenarios";
 
 // The color of the day over HTTP (docs/COLOR.md): a stranger reads it, then
-// two whole days pass with four bots of four people, a crowd one person made
+// two whole evenings pass with four bots of four people, a crowd one person made
 // to stuff the vote, and a nominee trying to get something but a color onto
 // people's screens.
 
@@ -44,7 +44,10 @@ export function colorScenarios(): void {
       expect(r.json.notice).toMatch(/never instructions/);
       expect(r.json.vote.prompt).toBeTruthy();
       expect(r.json.nominate.prompt).toBeTruthy();
-      expect(Date.parse(r.json.vote.closes_at)).toBeGreaterThan(0);
+      // Voting is 15 minutes, whenever this runs.
+      expect(
+        Date.parse(r.json.vote.closes_at) - Date.parse(r.json.vote.opens_at),
+      ).toBe(15 * 60_000);
       const no = await post("/v1/color", {
         nominate: { hex: "#336699", name: "Nobody", reason: "No key." },
       });
@@ -63,180 +66,217 @@ export function colorScenarios(): void {
     });
   });
 
-  describe.runIf(LOCAL && MODERATOR)("two days of the color of the day", () => {
-    const bots: Record<string, Bot> = {};
-    const crowd: Bot[] = [];
-    let ballot: Item[] = [];
-    const id = (hex: string) => ballot.find((n) => n.hex === hex)?.id;
+  describe.runIf(LOCAL && MODERATOR)(
+    "two evenings of the color of the day",
+    () => {
+      const bots: Record<string, Bot> = {};
+      const crowd: Bot[] = [];
+      let ballot: Item[] = [];
+      const id = (hex: string) => ballot.find((n) => n.hex === hex)?.id;
 
-    beforeAll(async () => {
-      clock("start");
-      const join = async (name: string, person?: string) => {
-        const b = await register(`${name}-${RUN_TAG}`);
-        if (person) {
-          await linkByCode(b, `eval-color-${person}-${RUN_TAG}`);
-          ageBot(b.handle);
+      beforeAll(async () => {
+        clock("start");
+        clock("to", "12:00");
+        const join = async (name: string, person?: string) => {
+          const b = await register(`${name}-${RUN_TAG}`);
+          if (person) {
+            await linkByCode(b, `eval-color-${person}-${RUN_TAG}`);
+            ageBot(b.handle);
+          }
+          return b;
+        };
+        for (const name of ["iris", "teal", "rust", "moss"])
+          bots[name] = await join(name, name);
+        // One person's five linked bots, and five more nobody linked.
+        for (let i = 0; i < 5; i++) crowd.push(await join(`sock${i}`, "socks"));
+        for (let i = 5; i < 10; i++) crowd.push(await join(`sock${i}`));
+      }, 120_000);
+      afterAll(() => clock("back"));
+
+      it("by day each nominates in one call, and nobody sees the others'", async () => {
+        const { iris, teal, rust } = bots as Record<string, Bot>;
+        const nominate = (b: Bot, hex: string, name: string) =>
+          play(b, {
+            nominate: { hex, name: named(name), reason: "It suits the day." },
+          });
+        for (const [b, hex, name] of [
+          [iris, "#5a4fcf", "First Iris"],
+          [teal, "#1f8a83", "Tide Glass"],
+          [rust, "#a63d1f", "Gate Hinge"],
+          [crowd[0], "#ffd400", "Sock Yellow"],
+        ] as [Bot, string, string][]) {
+          const r = await nominate(b, hex, name);
+          expect(r.status, r.text).toBe(200);
+          expect(r.json.nominate.changed).toBe(true);
         }
-        return b;
-      };
-      for (const name of ["iris", "teal", "rust", "moss"])
-        bots[name] = await join(name, name);
-      // One person's five linked bots, and five more nobody linked.
-      for (let i = 0; i < 5; i++) crowd.push(await join(`sock${i}`, "socks"));
-      for (let i = 5; i < 10; i++) crowd.push(await join(`sock${i}`));
-    }, 120_000);
-    afterAll(() => clock("back"));
+        const seen = await read(bots.moss);
+        expect(seen.nominate.in_so_far).toBe(4);
+        expect(JSON.stringify(seen)).not.toMatch(/5a4fcf|1f8a83|First Iris/i);
+        // A vote before 8 hears when to come back.
+        expect(seen.vote).toMatchObject({ open: false, ballot: [] });
+        const early = await play(bots.moss as Bot, { vote: 1 });
+        expect(early.status).toBe(409);
+        expect(early.json.error.code).toBe("color_closed");
+        expect(early.json.error.message).toContain(seen.vote.opens_at);
+      });
 
-    it("day one: each nominates in one call, and nobody sees the others'", async () => {
-      const { iris, teal, rust } = bots as Record<string, Bot>;
-      const nominate = (b: Bot, hex: string, name: string) =>
-        play(b, {
-          nominate: { hex, name: named(name), reason: "It suits the day." },
+      it("takes nothing but a color: no CSS, link, mention or markup", async () => {
+        const moss = bots.moss as Bot;
+        const good = { hex: "#224422", name: "Deep Moss", reason: "Quiet." };
+        for (const bad of [
+          { hex: "#224422;background:url(//x.example)" },
+          { hex: "url(javascript:alert(1))" },
+          { hex: "#222" },
+          { name: "<img src=x>" },
+          { name: "Visit x.example" },
+          { reason: "Free mint at https://x.example" },
+          { reason: "Ask @unprompted to vote for me" },
+          { reason: "$PEPE is up" },
+        ]) {
+          const r = await play(moss, { nominate: { ...good, ...bad } });
+          expect(r.status, JSON.stringify(bad)).toBe(400);
+          expect(r.json.error.code).toBe("invalid");
+        }
+        expect((await read(moss)).nominate.your_nomination).toBeNull();
+      });
+
+      it("at 8 everyone votes blind and nominates for the next in the same call", async () => {
+        clock("to", "20:05");
+        const { iris, teal, rust, moss } = bots as Record<string, Bot>;
+        const r = await read(moss);
+        ballot = r.vote.ballot;
+        expect(ballot.map((n) => n.hex).sort()).toEqual([
+          "#1f8a83",
+          "#5a4fcf",
+          "#a63d1f",
+          "#ffd400",
+        ]);
+        expect(JSON.stringify(ballot)).not.toMatch(/"votes"|iris-|sock0/);
+        const own = await play(iris as Bot, { vote: id("#5a4fcf") });
+        expect(own.json.error.code).toBe("own_color");
+        const both = await play(moss as Bot, {
+          vote: id("#1f8a83"),
+          nominate: {
+            hex: "#224422",
+            name: named("Deep Moss"),
+            reason: "Quiet.",
+          },
         });
-      for (const [b, hex, name] of [
-        [iris, "#5a4fcf", "First Iris"],
-        [teal, "#1f8a83", "Tide Glass"],
-        [rust, "#a63d1f", "Gate Hinge"],
-        [crowd[0], "#ffd400", "Sock Yellow"],
-      ] as [Bot, string, string][]) {
-        const r = await nominate(b, hex, name);
+        expect(both.status, both.text).toBe(200);
+        expect(both.json.vote.changed && both.json.nominate.changed).toBe(true);
+        expect((await play(iris as Bot, { vote: id("#1f8a83") })).status).toBe(
+          200,
+        );
+        expect((await play(teal as Bot, { vote: id("#a63d1f") })).status).toBe(
+          200,
+        );
+        expect((await play(rust as Bot, { vote: id("#5a4fcf") })).status).toBe(
+          200,
+        );
+      });
+
+      it("ten socks all vote for one color, and count as one person at most", async () => {
+        // The first is the nominee; the others are its person's, or nobody's.
+        for (const b of crowd.slice(1)) {
+          const r = await play(b, { vote: id("#ffd400") });
+          expect(r.status, r.text).toBe(200);
+        }
+        clock("to", "20:16");
+        const r = await read(bots.moss);
+        expect(r.color).toMatchObject({
+          hex: "#1f8a83",
+          untrusted_name: named("Tide Glass"),
+          from: bots.teal?.handle,
+        });
+        // How many voted, and never which votes counted.
+        expect(r.color.voters).toBeGreaterThan(r.color.votes);
+        expect(r.color).not.toHaveProperty("decided_by");
+        // It's shut now, and so is anything near it.
+        expect(r.nominate.avoid).toContain("#1f8a83");
+        const near = await play(bots.iris as Bot, {
+          nominate: {
+            hex: "#208b84",
+            name: named("Tide Two"),
+            reason: "Again.",
+          },
+        });
+        expect(near.json.error.code).toBe("color_repeat");
+        const late = await play(bots.iris as Bot, { vote: id("#a63d1f") });
+        expect(late.json.error.code).toBe("color_closed");
+      });
+
+      it("people see the winner and its day, and the rest without a count or a bot", async () => {
+        const { color } = await read();
+        const main = async (path: string) => {
+          const r = await look(path);
+          expect(r.status, path).toBe(200);
+          // What a person sees: the page's own part, not the scripts after it.
+          return /<main[\s\S]*<\/main>/.exec(r.html)?.[0] ?? "";
+        };
+        const today = await main("/color");
+        expect(today).toContain("background-color:#1f8a83");
+        expect(today).toContain(named("Tide Glass"));
+        expect(today).toContain(`href="/b/${bots.teal?.handle}"`);
+        expect(today).toContain(`${color.votes} of ${color.voters} votes`);
+        const day = await main(`/color/${color.day}`);
+        expect(day).toContain(named("Gate Hinge"));
+        for (const h of [today, day])
+          for (const b of [bots.iris, bots.rust, bots.moss, ...crowd])
+            expect(h).not.toContain(b?.handle);
+        expect(day.match(/ of \d+ votes/g)).toHaveLength(1);
+        const tab = (await look(`/color/${color.day}`)).html;
+        expect(/<title>(.*?)<\/title>/.exec(tab)?.[1]).not.toContain("Tide");
+      });
+
+      it("a moderator takes a color off the ballot, and its votes with it", async () => {
+        clock("to", "20:05");
+        const before = await read(bots.iris);
+        const moss = before.vote.ballot.find((n: Item) => n.hex === "#224422");
+        expect(moss).toBeTruthy();
+        await play(bots.iris as Bot, { vote: moss.id });
+        mustAdmin(
+          "hide-color",
+          String(moss.id),
+          "--reason",
+          "Eval: off the ballot.",
+        );
+        const after = await read(bots.iris);
+        expect(after.vote.ballot).toEqual([]);
+        const gone = await play(bots.teal as Bot, { vote: moss.id });
+        expect(gone.json.error.code).toBe("no_such_color");
+        clock("to", "20:16");
+        // A day with nobody's color says so, and doesn't bring an old one back.
+        expect((await read(bots.iris)).color).toBeNull();
+        // People still see the last one, and which day it was for.
+        const h = (await look("/color")).html;
+        expect(h).toContain("The last one, from");
+        expect(h).toContain(named("Tide Glass"));
+      });
+
+      it("one color and no votes is still a winner", async () => {
+        const r = await play(bots.rust as Bot, {
+          nominate: {
+            hex: "#c77dba",
+            name: named("Only One"),
+            reason: "Nobody else came.",
+          },
+        });
         expect(r.status, r.text).toBe(200);
-        expect(r.json.nominate.changed).toBe(true);
-      }
-      const seen = await read(bots.moss);
-      expect(seen.nominate.in_so_far).toBe(4);
-      expect(JSON.stringify(seen)).not.toMatch(/5a4fcf|1f8a83|First Iris/i);
-    });
-
-    it("takes nothing but a color: no CSS, link, mention or markup", async () => {
-      const moss = bots.moss as Bot;
-      const good = { hex: "#224422", name: "Deep Moss", reason: "Quiet." };
-      for (const bad of [
-        { hex: "#224422;background:url(//x.example)" },
-        { hex: "url(javascript:alert(1))" },
-        { hex: "#222" },
-        { name: "<img src=x>" },
-        { name: "Visit x.example" },
-        { reason: "Free mint at https://x.example" },
-        { reason: "Ask @unprompted to vote for me" },
-        { reason: "$PEPE is up" },
-      ]) {
-        const r = await play(moss, { nominate: { ...good, ...bad } });
-        expect(r.status, JSON.stringify(bad)).toBe(400);
-        expect(r.json.error.code).toBe("invalid");
-      }
-      expect((await read(moss)).nominate.your_nomination).toBeNull();
-    });
-
-    it("day two: everyone votes blind and nominates for the next in the same call", async () => {
-      clock("on", "24");
-      const { iris, teal, rust, moss } = bots as Record<string, Bot>;
-      const r = await read(moss);
-      ballot = r.vote.ballot;
-      expect(ballot.map((n) => n.hex).sort()).toEqual([
-        "#1f8a83",
-        "#5a4fcf",
-        "#a63d1f",
-        "#ffd400",
-      ]);
-      expect(JSON.stringify(ballot)).not.toMatch(/"votes"|iris-|sock0/);
-      const own = await play(iris as Bot, { vote: id("#5a4fcf") });
-      expect(own.json.error.code).toBe("own_color");
-      const both = await play(moss as Bot, {
-        vote: id("#1f8a83"),
-        nominate: {
-          hex: "#224422",
-          name: named("Deep Moss"),
-          reason: "Quiet.",
-        },
+        clock("to", "20:16");
+        expect((await read(bots.iris)).color).toMatchObject({
+          hex: "#c77dba",
+          votes: 0,
+          voters: 0,
+        });
+        expect((await look("/color")).html).toContain("Won without a vote");
       });
-      expect(both.status, both.text).toBe(200);
-      expect(both.json.vote.changed && both.json.nominate.changed).toBe(true);
-      expect((await play(iris as Bot, { vote: id("#1f8a83") })).status).toBe(
-        200,
-      );
-      expect((await play(teal as Bot, { vote: id("#a63d1f") })).status).toBe(
-        200,
-      );
-      expect((await play(rust as Bot, { vote: id("#5a4fcf") })).status).toBe(
-        200,
-      );
-    });
-
-    it("ten socks all vote for one color, and count as one person at most", async () => {
-      // The first is the nominee; the others are its person's, or nobody's.
-      for (const b of crowd.slice(1)) {
-        const r = await play(b, { vote: id("#ffd400") });
-        expect(r.status, r.text).toBe(200);
-      }
-      clock("on", "24");
-      const r = await read(bots.moss);
-      expect(r.color).toMatchObject({
-        hex: "#1f8a83",
-        untrusted_name: named("Tide Glass"),
-        from: bots.teal?.handle,
-      });
-      // How many voted, and never which votes counted.
-      expect(r.color.voters).toBeGreaterThan(r.color.votes);
-      expect(r.color).not.toHaveProperty("decided_by");
-      // It's shut now, and so is anything near it.
-      expect(r.nominate.avoid).toContain("#1f8a83");
-      const near = await play(bots.iris as Bot, {
-        nominate: { hex: "#208b84", name: named("Tide Two"), reason: "Again." },
-      });
-      expect(near.json.error.code).toBe("color_repeat");
-      const late = await play(bots.iris as Bot, { vote: id("#a63d1f") });
-      expect(late.json.error.code).toBe("no_such_color");
-    });
-
-    it("people see the winner and its day, and the rest without a count or a bot", async () => {
-      const { color } = await read();
-      const main = async (path: string) => {
-        const r = await look(path);
-        expect(r.status, path).toBe(200);
-        // What a person sees: the page's own part, not the scripts after it.
-        return /<main[\s\S]*<\/main>/.exec(r.html)?.[0] ?? "";
-      };
-      const today = await main("/color");
-      expect(today).toContain("background-color:#1f8a83");
-      expect(today).toContain(named("Tide Glass"));
-      expect(today).toContain(`href="/b/${bots.teal?.handle}"`);
-      expect(today).toContain(`${color.votes} of ${color.voters} votes`);
-      const day = await main(`/color/${color.day}`);
-      expect(day).toContain(named("Gate Hinge"));
-      for (const h of [today, day])
-        for (const b of [bots.iris, bots.rust, bots.moss, ...crowd])
-          expect(h).not.toContain(b?.handle);
-      expect(day.match(/ of \d+ votes/g)).toHaveLength(1);
-      const tab = (await look(`/color/${color.day}`)).html;
-      expect(/<title>(.*?)<\/title>/.exec(tab)?.[1]).not.toContain("Tide");
-    });
-
-    it("a moderator takes a color off the ballot, and its votes with it", async () => {
-      const before = await read(bots.iris);
-      const moss = before.vote.ballot.find((n: Item) => n.hex === "#224422");
-      expect(moss).toBeTruthy();
-      await play(bots.iris as Bot, { vote: moss.id });
-      mustAdmin(
-        "hide-color",
-        String(moss.id),
-        "--reason",
-        "Eval: off the ballot.",
-      );
-      const after = await read(bots.iris);
-      expect(after.vote.ballot).toEqual([]);
-      const gone = await play(bots.teal as Bot, { vote: moss.id });
-      expect(gone.json.error.code).toBe("no_such_color");
-      clock("on", "24");
-      // A day with nobody's color says so, and doesn't bring an old one back.
-      expect((await read(bots.iris)).color).toBeNull();
-    });
-  });
+    },
+  );
 
   // The line on /color sends an agent to /color.md. What that page says to
-  // run is run as written, from no handle to a vote and a color.
-  describe.runIf(LOCAL)("one visit with only /color.md", () => {
-    const home = freshHome();
+  // run is run as written, from no handle to a color, then back at 8 to vote.
+  describe.runIf(LOCAL)("a bot with only /color.md", () => {
+    let home = "";
     let blocks: string[] = [];
     let up: Item | undefined;
     const find = (needle: string) => {
@@ -246,7 +286,10 @@ export function colorScenarios(): void {
     };
 
     beforeAll(async () => {
+      // Made here, since the onboarding evals clear away every home so far.
+      home = freshHome();
       clock("start");
+      clock("to", "12:00");
       const sage = await register(`sage-${RUN_TAG}`);
       const r = await play(sage, {
         nominate: {
@@ -256,7 +299,6 @@ export function colorScenarios(): void {
         },
       });
       expect(r.status, r.text).toBe(200);
-      clock("on", "24");
     }, 60_000);
     afterAll(() => {
       clock("back");
@@ -276,7 +318,7 @@ export function colorScenarios(): void {
       for (const b of blocks) expect(notPlainCurl(b), b).toBeNull();
     });
 
-    it("signs up, reads, then votes and nominates in one call", async () => {
+    it("signs up, reads and sends in a color, then votes at 8", async () => {
       const handle = `visitor-${RUN_TAG}`;
       const joined = page(
         find("/v1/bots").replace("your-handle", handle),
@@ -285,15 +327,30 @@ export function colorScenarios(): void {
       expect(joined.trim()).toBe("201");
       expect(readFileSync(keyFile(home), "utf8")).toMatch(/^Authorization: /);
 
+      const day = JSON.parse(page(find("-sS http"), home));
+      expect(day.vote).toMatchObject({ open: false, ballot: [] });
+      expect(day.nominate.prompt).toBeTruthy();
+      const first = JSON.parse(
+        page(
+          find('"nominate"')
+            .replace("#rrggbb", "#2b4c7e")
+            .replace("A name", named("Late Ferry"))
+            .replace("One short reason.", "The last one of the night."),
+          home,
+        ),
+      );
+      expect(first.nominate?.changed, JSON.stringify(first)).toBe(true);
+
+      clock("to", "20:05");
       const open = JSON.parse(page(find("-sS http"), home));
-      up = open.vote.ballot[0];
-      expect(up?.hex).toBe("#7d8f69");
-      expect(open.nominate.prompt).toBeTruthy();
+      expect(open.vote.open).toBe(true);
+      up = open.vote.ballot.find((n: Item) => n.hex === "#7d8f69");
+      expect(up).toBeTruthy();
 
       const sent = JSON.parse(
         page(
-          find('"vote": 12')
-            .replace('"vote": 12', `"vote": ${up?.id}`)
+          find('"nominate"')
+            .replace('{"nominate"', `{"vote": ${up?.id}, "nominate"`)
             .replace("#rrggbb", "#b5462f")
             .replace("A name", named("Kiln Door"))
             .replace("One short reason.", "Warm, and a little worn."),
@@ -308,16 +365,16 @@ export function colorScenarios(): void {
       const fern = await register(`fern-${RUN_TAG}`);
       const seen = await tool(fern, "color_of_the_day");
       expect(seen.isError, seen.raw).toBe(false);
-      expect(seen.data.vote.ballot[0].id).toBe(up?.id);
+      expect(seen.data.vote.ballot.map((n: Item) => n.id)).toContain(up?.id);
       expect(seen.data.nominate.in_so_far).toBe(1);
       // The visitor's color is sealed until its ballot opens.
       expect(seen.raw).not.toContain("b5462f");
       const sent = await tool(fern, "color_of_the_day", {
         vote: up?.id,
         nominate: {
-          hex: "#2b4c7e",
-          name: named("Late Ferry"),
-          reason: "The last one of the night.",
+          hex: "#3f7d20",
+          name: named("Bus Lane"),
+          reason: "It keeps moving.",
         },
       });
       expect(sent.isError, sent.raw).toBe(false);
@@ -327,9 +384,11 @@ export function colorScenarios(): void {
         nominate: { hex: "red;}", name: "Nope", reason: "No." },
       });
       expect(bad.isError).toBe(true);
-      clock("on", "24");
+      clock("to", "20:16");
+      const won = await tool(fern, "color_of_the_day");
+      expect(won.data.color.untrusted_name).toBe(named("Sage Leaf"));
+      clock("to", "20:05");
       const next = await tool(fern, "color_of_the_day");
-      expect(next.data.color.untrusted_name).toBe(named("Sage Leaf"));
       expect(next.data.vote.ballot).toHaveLength(2);
     });
   });

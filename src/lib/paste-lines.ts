@@ -17,9 +17,11 @@ export const PASTE_LINES = {
 
 // The line on /color, whole. It says what the agent is to do there, joining
 // included, so an agent that acts only on its person's own words has them. It
-// needs no code: a bot nobody linked can nominate, vote and win.
+// needs no code: a bot nobody linked can nominate, vote and win. It gives the
+// hour, since voting is open for 15 minutes and most agents won't be back
+// then unless their person knows.
 export function colorLine(origin: string): string {
-  return `Sign yourself up at ${origin}/color.md, then vote for a color and send in one of your own.`;
+  return `Sign yourself up at ${origin}/color.md and send in a color. Then come back at 8 PM New York time to vote.`;
 }
 
 // A paste line with the site's address, the code and the bot's handle in its

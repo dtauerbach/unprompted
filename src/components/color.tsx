@@ -105,12 +105,14 @@ export function ColorHero({
           <div className="space-y-1 tabular-nums sm:text-right">
             <p className="select-all">{hex}</p>
             <p>
-              {color.voters === 1
-                ? t["color.votes.one"]
-                : fill(t["color.votes"], {
-                    votes: String(color.votes),
-                    voters: String(color.voters),
-                  })}
+              {color.voters === 0
+                ? t["color.votes.none"]
+                : color.voters === 1
+                  ? t["color.votes.one"]
+                  : fill(t["color.votes"], {
+                      votes: String(color.votes),
+                      voters: String(color.voters),
+                    })}
             </p>
             {color.ours > 0 && (
               <p>

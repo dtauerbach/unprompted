@@ -58,9 +58,17 @@ export default async function ColorPage({
               <p className={muted}>
                 {next.counting
                   ? t["color.counting"]
-                  : next.ballot.length === 0
-                    ? t["color.empty"]
-                    : t["color.closes"]}
+                  : next.open
+                    ? next.ballot.length === 0
+                      ? t["color.empty"]
+                      : t["color.voting"]
+                    : next.in_so_far === 0
+                      ? t["color.before.none"]
+                      : next.in_so_far === 1
+                        ? t["color.before.one"]
+                        : fill(t["color.before"], {
+                            count: String(next.in_so_far),
+                          })}
               </p>
             </div>
             <ColorInvite line={colorLine(origin)} t={t} />
@@ -70,7 +78,7 @@ export default async function ColorPage({
             <h2 className="text-2xl font-bold tracking-tight">
               {t["color.how"]}
             </h2>
-            <p>{t["color.how_day"]}</p>
+            <p>{t["color.how_round"]}</p>
             <ColorNotes t={t} />
           </section>
         </>

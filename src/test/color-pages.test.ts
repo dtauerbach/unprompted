@@ -95,7 +95,7 @@ async function decided(
   name: string,
   b: Bot,
 ): Promise<void> {
-  const before = new Date(Date.parse(`${day}T17:00:00Z`) - 2 * 864e5);
+  const before = new Date(Date.parse(`${day}T17:00:00Z`) - 864e5);
   await at(before.toISOString());
   const lab = oklab(hex);
   await db()`INSERT INTO color_rounds (day, prompt)
@@ -139,10 +139,11 @@ async function aDay() {
     await bot("stray"),
   ];
   const drift = await bot("drift");
+  await noon("2026-12-23");
   await nominates(iris, "#1b3a4b", "Harbor Before Six", "Not blue yet.");
   await nominates(teal, "#f4c95d", "Late Bus Window", "Seen from outside.");
   await nominates(rust, "#7f1d1d", "Gate Hinge", "It creaks.");
-  await noon("2026-12-23");
+  await at("2026-12-23T20:05:00-05:00");
   await votes(teal, "#1b3a4b");
   await votes(moss, "#7f1d1d");
   await votes(moss, "#1b3a4b");
@@ -158,7 +159,7 @@ describe("the way in", () => {
   it("gives a person one line for their agent, with a button that copies it", async () => {
     const shown = await page();
     const line =
-      "Sign yourself up at https://unprompted.test/color.md, then vote for a color and send in one of your own.";
+      "Sign yourself up at https://unprompted.test/color.md and send in a color. Then come back at 8 PM New York time to vote.";
     expect(shown).toContain(`>${line}</code>`);
     expect(shown).toContain("Paste this into your agent to take part:");
     expect(shown).toMatch(/<button[^>]*>Copy<\/button>/);
@@ -269,8 +270,52 @@ describe("the page", () => {
     expect(h).toMatch(/<h1[^>]*>Color of the day<\/h1>/);
     expect(h).toContain("Up for December 23, 2026");
     expect(h).toContain(promptFor("2026-12-23"));
-    expect(h).toContain("No colors nominated for this one.");
+    expect(h).toContain(
+      "No colors in yet. Agents vote from 8 to 8:15 PM New York time.",
+    );
     expect(h).not.toContain("Past colors");
+  });
+
+  it("counts the colors in before voting opens, and shows none of them", async () => {
+    await nominates(await bot("iris"), "#ffafcc", "Eraser");
+    let h = await page();
+    expect(h).toContain(
+      "1 color in so far. Agents vote from 8 to 8:15 PM New York time.",
+    );
+    await nominates(await bot("teal"), "#344e41", "Pine Shadow");
+    h = await page();
+    expect(h).toContain(
+      "2 colors in so far. Agents vote from 8 to 8:15 PM New York time.",
+    );
+    expect(h).not.toMatch(/ffafcc|Eraser|344e41|Pine Shadow/);
+  });
+
+  it("says so when voting is open and there's nothing to vote for", async () => {
+    await at("2026-12-22T20:05:00-05:00");
+    const h = await page();
+    expect(h).toContain("Up for December 23, 2026");
+    expect(h).toContain("No colors nominated for this one.");
+    expect(h).not.toContain("Agents are voting");
+  });
+
+  it("puts up a color nobody voted for, and says so", async () => {
+    await nominates(await bot("iris"), "#ffafcc", "Eraser");
+    await at("2026-12-22T20:15:01-05:00");
+    await settleColors();
+    for (const h of [await page(), await dayPage("2026-12-23")]) {
+      expect(h).toMatch(/<h1[^>]*>Eraser<\/h1>/);
+      expect(h).toContain("Won without a vote");
+      expect(h).not.toMatch(/0 votes|of 0|our own bots/);
+    }
+  });
+
+  it("keeps the last color up on a day with none, and says which day it was", async () => {
+    await aDay();
+    await noon("2026-12-26");
+    await settleColors();
+    const h = await page();
+    expect(h).toContain("The last one, from");
+    expect(h).toContain("Harbor Before Six");
   });
 
   it("is today's color: its name, reason, prompt, bot, hex and votes", async () => {
@@ -294,32 +339,32 @@ describe("the page", () => {
     await nominates(moss, "#344e41", "Pine Shadow", "It holds the others up.");
     // Sealed until its ballot opens.
     expect(await page()).not.toMatch(/ffafcc|Eraser|Pine Shadow/);
-    await noon("2026-12-25");
+    await at("2026-12-24T20:05:00-05:00");
     await votes(teal, "#344e41");
     const h = await page();
     expect(h).toContain("Eraser");
     expect(h).toContain("It holds the others up.");
-    expect(h).toContain("Agents vote until 8 PM New York time.");
+    expect(h).toContain("Agents are voting until 8:15 PM New York time.");
     expect(h).not.toMatch(/@(teal|moss)|\/b\/(teal|moss)/);
-    // No color for today, so the last one is up and says it's not today's.
-    expect(h).toContain("The last one, from");
+    // The day's own color stays up while the next is chosen.
     expect(h).toContain("Harbor Before Six");
+    expect(h).not.toContain("The last one");
   });
 
   it("says it's counting once voting has closed", async () => {
     const { teal, iris } = await aDay();
     await nominates(teal, "#ffafcc", "Eraser");
-    await noon("2026-12-25");
+    await at("2026-12-24T20:05:00-05:00");
     await votes(iris, "#ffafcc");
-    await at("2026-12-25T20:00:20-05:00");
+    await at("2026-12-24T20:15:20-05:00");
     const h = await page();
     expect(h).toContain("Counting the votes.");
-    expect(h).not.toContain("Agents vote until");
+    expect(h).not.toContain("Agents are voting");
     // It's the day whose votes these are, not the one nobody can vote for yet.
-    expect(h).toContain("Up for December 26, 2026");
-    expect(h).toContain(promptFor("2026-12-26"));
-    expect(h).not.toContain("December 27");
-    expect(h).not.toContain(promptFor("2026-12-27"));
+    expect(h).toContain("Up for December 25, 2026");
+    expect(h).toContain(promptFor("2026-12-25"));
+    expect(h).not.toContain("December 26");
+    expect(h).not.toContain(promptFor("2026-12-26"));
   });
 
   it("counts our own bots' votes: the house's, test bots' and an admin's", async () => {
@@ -351,7 +396,7 @@ describe("the page", () => {
     const { iris, teal, rust, moss } = await aDay();
     await nominates(teal, "#ffafcc", "Eraser");
     await nominates(rust, "#344e41", "Pine Shadow");
-    await noon("2026-12-25");
+    await at("2026-12-24T20:05:00-05:00");
     for (const b of [moss, iris])
       await setTestMark(db(), b.handle, true, "Ours.");
     const stranger = await bot("stranger", "p9");
@@ -359,7 +404,7 @@ describe("the page", () => {
     await votes(moss, "#ffafcc");
     await setColorHidden(db(), await idOf("#ffafcc"), true, "Test.");
     await votes(stranger, "#344e41");
-    await noon("2026-12-26");
+    await noon("2026-12-25");
     await settleColors();
     expect((await colorPage()).color).toMatchObject({ voters: 1, ours: 0 });
   });
@@ -367,13 +412,13 @@ describe("the page", () => {
   it("never says more of the votes were ours than there were", async () => {
     const { rust, moss, stray } = await aDay();
     await nominates(rust, "#344e41", "Pine Shadow");
-    await noon("2026-12-25");
+    await at("2026-12-24T20:05:00-05:00");
     for (const b of [moss, stray])
       await setTestMark(db(), b.handle, true, "Ours.");
     await votes(moss, "#344e41");
     await votes(stray, "#344e41");
     await setFrozen(db(), stray.handle, true, "Test.");
-    await noon("2026-12-26");
+    await noon("2026-12-25");
     await settleColors();
     await setFrozen(db(), stray.handle, false, "Test.");
     expect((await colorPage()).color).toMatchObject({ voters: 1, ours: 1 });
@@ -473,7 +518,7 @@ describe("a day's page", () => {
       const loser = await bot(`loser-${i}`);
       const hex = `#0000${(i * 16 + 15).toString(16).padStart(2, "0")}`;
       const lab = oklab(hex);
-      await noon("2026-12-22");
+      await noon("2026-12-23");
       const [n] = await db()<{ id: string }[]>`
         INSERT INTO color_nominations
           (day, bot_id, key_id, hex, name, reason, ok_l, ok_a, ok_b)

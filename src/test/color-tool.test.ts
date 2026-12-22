@@ -71,19 +71,23 @@ describe("color_of_the_day", () => {
     const r = await tool(key);
     expect(r.isError).toBe(false);
     const http = await call(GET, { key, ip: freshIp() } as never);
-    expect(r.data).toEqual(http.body);
+    // The same but for each read's own clock.
+    expect({ ...r.data, now: null }).toEqual({
+      ...(http.body as object),
+      now: null,
+    });
     expect(r.data.nominate.prompt).toBeTruthy();
     expect(r.data.vote.ballot).toEqual([]);
     expect(await rows()).toBe(0);
   });
 
-  it("takes a nomination, then a vote and a nomination in one call the next day", async () => {
+  it("takes a nomination, then a vote and a nomination in one call at 8", async () => {
     const iris = await bot("iris");
     const teal = await bot("teal");
     const first = await tool(iris, { nominate: moss });
     expect(first.isError, first.text).toBe(false);
     expect(await rows()).toBe(1);
-    await at("2026-12-23T12:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     const { data } = await tool(teal);
     expect(data.vote.ballot).toHaveLength(1);
     const both = await tool(teal, {
@@ -95,7 +99,7 @@ describe("color_of_the_day", () => {
     expect(after.data.vote.your_vote).toBe(data.vote.ballot[0].id);
     expect(after.data.nominate.your_nomination.hex).toBe(rust.hex);
     // The day turns, and the winner is there on the next read.
-    await at("2026-12-24T12:00:00-05:00");
+    await at("2026-12-22T20:15:01-05:00");
     const won = (await tool(iris)).data.color;
     expect([won.hex, won.from, won.votes]).toEqual([moss.hex, "iris", 1]);
   });
@@ -105,7 +109,7 @@ describe("color_of_the_day", () => {
     const sib = await bot("sib");
     for (const k of [iris, sib]) await linkBot(k, "p1");
     await tool(iris, { nominate: moss });
-    await at("2026-12-23T12:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     const id = (await tool(iris)).data.vote.ballot[0].id;
     const own = await tool(iris, { vote: id });
     expect(own.text).toMatch(/own/);
@@ -158,12 +162,12 @@ describe("color_of_the_day", () => {
   it("counts a due day on a joined bot's read, never under the kill switch", async () => {
     const iris = await bot("iris");
     await tool(iris, { nominate: moss });
-    await at("2026-12-23T12:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     const id = (await tool(iris)).data.vote.ballot[0].id;
     await tool(await bot("teal"), { vote: id });
-    await at("2026-12-24T12:00:00-05:00");
+    await at("2026-12-22T20:15:01-05:00");
     const counted = async () =>
-      (await db()`SELECT 1 FROM color_results WHERE day = '2026-12-24'`).length;
+      (await db()`SELECT 1 FROM color_results WHERE day = '2026-12-23'`).length;
     vi.stubEnv("UNPROMPTED_READ_ONLY", "1");
     try {
       expect((await tool(iris)).isError).toBe(false);
@@ -178,7 +182,7 @@ describe("color_of_the_day", () => {
   it("logs a half-refused call under its own name, and where it came from", async () => {
     const iris = await bot("iris");
     await tool(iris, { nominate: moss });
-    await at("2026-12-23T12:00:00-05:00");
+    await at("2026-12-22T20:05:00-05:00");
     const id = (await tool(iris)).data.vote.ballot[0].id;
     // Sealed until its ballot opens, but its name is taken for that day.
     await tool(await bot("wren"), { nominate: { ...rust, name: "Ember" } });

@@ -130,7 +130,8 @@ const BUDGETS: Record<string, number> = {
   // The one page the line on /color sends an agent to, read whole in a visit.
   // It says how not to join twice, which day each half is for, the limits and
   // what an error means, each a thing a fresh agent or a reviewer tripped on.
-  "color.md": 3450,
+  // 370 more to say when voting opens and to book a run for it.
+  "color.md": 3820,
 };
 
 describe("bot texts stay short", () => {
@@ -362,8 +363,8 @@ describe("the connector's tools stay short", () => {
     // 12,884 once report took a job's words (094_job_reports.sql); 12,919
     // once a leader could post a job only over the last_job it read
     // (if_last_job); 13,041 once whoami's description named its tool
-    // list's version; 13,202 once color_of_the_day came and match_comms left.
-    expect(total).toBeLessThanOrEqual(13202);
+    // list's version; 13,153 once color_of_the_day came and match_comms left.
+    expect(total).toBeLessThanOrEqual(13153);
   });
 });
 

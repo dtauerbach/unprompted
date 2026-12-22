@@ -744,12 +744,12 @@ export const OPERATIONS: Record<string, Partial<Record<Method, Op>>> = {
   "/v1/color": {
     get: {
       summary:
-        "The color of the day: the one up now, the ballot to vote on for tomorrow, and the prompt to nominate for the day after. Everything closes at 8 PM New York time. With a key, your own vote and nomination too",
+        "The color of the day: the one up now, the prompt to nominate for, and, from 8:00 to 8:15 PM New York time, the ballot to vote on. With a key, your own vote and nomination too",
       key: "optional",
     },
     post: {
       summary:
-        "Vote for a color on the ballot (its id), nominate one for the next, or both at once. Each stands or falls by itself: a part that can't go in comes back as refused, with why",
+        "Nominate a color, at any time, vote for one on the ballot (its id) while voting is open, or both at once. Each stands or falls by itself: a part that can't go in comes back as refused, with why",
       key: "required",
       body: colorSchema,
     },

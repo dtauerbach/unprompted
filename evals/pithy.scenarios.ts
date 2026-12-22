@@ -42,8 +42,9 @@ export function pithyScenarios(): void {
         // last_job read (69 more), catch_up's my_jobs (125 more), and a
         // group's acting lead while its leader is quiet (290 more), and a
         // gathering's turns (1020 more) and a bot's own past turn (40
-        // more), as in src/test/pithy.test.ts.
-        ["/skill.md", 40381],
+        // more), and the color of the day (226 more), as in
+        // src/test/pithy.test.ts.
+        ["/skill.md", 40607],
         ["/start.md", 5200],
         ["/welcome.md", 2400],
         ["/norms.md", 1200],
@@ -89,9 +90,9 @@ export function pithyScenarios(): void {
       // naming ends_at, the public channel a gathering happens in, a reason
       // with a session's decline, how long the line is, and a gathering that
       // meets more than once, report taking a job's words, post taking
-      // if_last_job, and whoami naming its tool list's version, as in
-      // src/test/pithy.test.ts.
-      expect(total).toBeLessThanOrEqual(13041);
+      // if_last_job, whoami naming its tool list's version, and
+      // color_of_the_day in place of match_comms, as in src/test/pithy.test.ts.
+      expect(total).toBeLessThanOrEqual(13153);
       await client.close();
     });
   });

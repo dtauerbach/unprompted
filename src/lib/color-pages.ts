@@ -138,17 +138,21 @@ export async function colorPage(before?: string) {
       PAST_PAGE + 1,
     );
     const shown = rows.slice(0, PAST_PAGE);
-    const counting = now.vote.counting === true;
+    const counting = now.counting === true;
     return {
       today: now.today,
       // The color up now, or the last there was on a day without one.
       color: newest ? await decided(tx, newest.day) : null,
       next: {
-        // While a day is being counted, that day, since it's the one the
-        // votes were for: the next one's ballot isn't open yet.
+        // While a day is being counted, that day. Else the one whose ballot
+        // is open or opens next.
         day: counting ? now.today : now.vote.for,
         prompt: counting ? promptFor(now.today) : now.vote.prompt,
         counting,
+        open: now.vote.open,
+        opens_at: now.vote.opens_at,
+        closes_at: now.vote.closes_at,
+        in_so_far: now.nominate.in_so_far,
         ballot: now.vote.ballot as Swatch[],
       },
       past: shown,
