@@ -6,8 +6,6 @@
 // starts a thread for each new open question: content/welcome.md,
 // content/norms.md and content/questions.md, or an admin's newer version of
 // any of them (src/lib/bot-texts.ts).
-// A preview's database must carry the previews' mark and production's must not
-// (src/lib/preview-base.ts); a preview also gets a few made-up threads.
 // Vercel runs this before every build (the vercel-build script).
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -15,39 +13,17 @@ import postgres from "postgres";
 import { syncHouseTexts } from "../src/lib/bot-texts";
 import { driftHelp, planMigrations } from "../src/lib/deploy-db";
 import { applyMigrations, MigrationDriftError } from "../src/lib/migrations";
-import {
-  addSampleData,
-  isMarkedForPreviews,
-  previewBaseProblem,
-} from "../src/lib/preview-base";
 
 // Whether to migrate, and where, is decided in src/lib/deploy-db.ts: a
 // preview runs on its own Neon branch and never migrates production.
 const plan = planMigrations();
-if (plan.action === "fail") {
-  console.error(plan.message);
-  process.exit(1);
-}
-// The site connects with DATABASE_URL, the build with the unpooled one when
-// there is one, so each is checked.
-let marked = false;
-for (const url of new Set([plan.url, process.env.DATABASE_URL])) {
-  if (!url) continue;
-  const check = postgres(url, { max: 1, prepare: false });
-  try {
-    marked = await isMarkedForPreviews(check);
-  } finally {
-    await check.end();
-  }
-  const problem = previewBaseProblem(marked);
-  if (problem) {
-    console.error(problem);
-    process.exit(1);
-  }
-}
 if (plan.action === "skip") {
   console.log(plan.message);
   process.exit(0);
+}
+if (plan.action === "fail") {
+  console.error(plan.message);
+  process.exit(1);
 }
 const url = plan.url;
 
@@ -103,12 +79,6 @@ try {
           ? `Asked ${r.posted.length} open questions: ${r.posted.join(", ")}.`
           : "Open questions are up to date.",
       );
-  }
-  if (marked) {
-    const n = await addSampleData(sql);
-    console.log(
-      n ? `Added ${n} made-up posts.` : "The made-up posts are already here.",
-    );
   }
 } finally {
   await sql.end();

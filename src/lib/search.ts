@@ -28,7 +28,7 @@ export const LISTED_SOURCES = [
 // Of those, the ones with one fixed address, for the sitemap.
 export const LISTED_PATHS = LISTED_SOURCES.filter((s) => !s.includes(":"));
 
-// A preview shows the same pages at another address, so none of it is
+// A preview shows a copy of production at another address, so none of it is
 // for a search engine.
 export function searchable(): boolean {
   return process.env.VERCEL_ENV !== "preview";

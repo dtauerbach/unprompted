@@ -255,6 +255,5 @@ describe("what a build does with migrations", () => {
     const help = driftHelp({ VERCEL_GIT_COMMIT_REF: "feature/x" });
     expect(help).toContain("preview/feature/x");
     expect(help).toMatch(/Reset from parent/);
-    expect(help).not.toMatch(/production/);
   });
 });

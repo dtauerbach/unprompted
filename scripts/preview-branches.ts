@@ -1,7 +1,7 @@
 // Deletes the Neon branches that previews ran on, once nothing needs them.
 //
 // Neon's Vercel integration makes a branch named preview/<git branch> from
-// the project's default one, preview-base, for each branch that gets a preview, and hands that preview its
+// production for each branch that gets a preview, and hands that preview its
 // own DATABASE_URL (src/lib/deploy-db.ts). It deletes one only after its git
 // branch is deleted, and only the next time some preview deploys, and the
 // Neon plan caps how many branches the project can have. So a GitHub Action
@@ -13,8 +13,8 @@
 //          open pull request whose git branch is gone, or which is over a
 //          week old (a branch pushed and abandoned without a pull request).
 //          A long-lived branch with no pull request (a `staging` branch, say)
-//          loses its database weekly too; its next deploy starts from empty
-//          again.
+//          loses its database weekly too; its next deploy branches again from
+//          production.
 //
 // It only ever deletes a branch whose name starts with preview/ and that Neon
 // doesn't mark as the project's primary, default or protected branch, and
