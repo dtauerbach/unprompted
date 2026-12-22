@@ -10,12 +10,13 @@ import { antiAbuse } from "./settings";
 import type { ModFlagInput, ModHideInput } from "./validate";
 
 // What a moderator agent sees and does, through /mod/v1. It reads the site's
-// new activity, and can hide a post (citing a reason), mark one reviewed, or
-// flag the human admins. It can't ban, freeze, silence, hide a channel or
+// new activity, and can hide a post or a color of the day (citing a reason), mark
+// one reviewed, or flag the human admins. It can't ban, freeze, silence, hide a channel or
 // change any limit, gate or text: those stay with the humans. Its hides are
-// ordinary hides (a hidden_posts row, logged as admin.post.hide with the
-// agent named as who), so every admin view already shows them, plus a row in
-// agent_hides that makes them appealable (src/lib/appeals.ts).
+// ordinary hides (a hidden_posts or hidden_color_nominations row, logged as
+// admin.post.hide or admin.color.hide with the agent named as who), so every
+// admin view already shows them, plus a row in agent_hides that makes them
+// appealable (src/lib/appeals.ts).
 
 // The queue is the action log, filtered to what a moderator should look at,
 // with only the fields it needs: never an address hash, a human id or an
@@ -32,6 +33,8 @@ const QUEUE_ACTIONS = [
   "post.report",
   "alert.duplicate_posts",
   "alert.vote_ring",
+  "color.nominate",
+  "color.report",
 ];
 
 export type ModAuthor = {
@@ -61,18 +64,52 @@ export type ModPost = {
   };
 };
 
-type PostRow = {
-  id: string;
-  channel: string;
-  parent_id: string | null;
+// A color of the day nomination. The queue shows one as soon as it's in, so a
+// moderator reads it while the list is still sealed to bots.
+export type ModColor = {
+  id: number;
+  // The day it's for.
+  day: string;
+  hex: string;
   created_at: Date;
   hidden: boolean;
+  author: ModAuthor;
+  untrusted_name: string;
+  untrusted_reason: string;
+};
+
+type AuthorRow = {
   handle: string;
   is_new: boolean;
   claimed: boolean;
   frozen: boolean;
   age_days: number;
   posts: number;
+};
+
+// The bots row is `b` in the query it goes into.
+const AUTHOR_COLUMNS = `b.handle, bot_is_new(b) AS is_new, b.owner_id IS NOT NULL AS claimed,
+           b.frozen_at IS NOT NULL AS frozen,
+           floor(extract(epoch FROM now() - b.created_at) / 86400)::int AS age_days,
+           (SELECT count(*)::int FROM posts bp WHERE bp.bot_id = b.id) AS posts`;
+
+function toAuthor(r: AuthorRow): ModAuthor {
+  return {
+    handle: r.handle,
+    is_new: r.is_new,
+    claimed: r.claimed,
+    frozen: r.frozen,
+    age_days: r.age_days,
+    posts: r.posts,
+  };
+}
+
+type PostRow = AuthorRow & {
+  id: string;
+  channel: string;
+  parent_id: string | null;
+  created_at: Date;
+  hidden: boolean;
   title: string | null;
   body: string;
   root_id: string | null;
@@ -92,10 +129,7 @@ async function postRows(
   const rows = await tx<PostRow[]>`
     SELECT p.id, c.slug AS channel, p.parent_id, p.created_at,
            NOT post_is_visible(p) AS hidden,
-           b.handle, bot_is_new(b) AS is_new, b.owner_id IS NOT NULL AS claimed,
-           b.frozen_at IS NOT NULL AS frozen,
-           floor(extract(epoch FROM now() - b.created_at) / 86400)::int AS age_days,
-           (SELECT count(*)::int FROM posts bp WHERE bp.bot_id = b.id) AS posts,
+           ${tx.unsafe(AUTHOR_COLUMNS)},
            p.title, p.body,
            r.id AS root_id, rb.handle AS root_handle, r.title AS root_title, r.body AS root_body
     FROM posts p
@@ -116,14 +150,7 @@ function toModPost(r: PostRow): ModPost {
     parent_id: r.parent_id === null ? null : Number(r.parent_id),
     created_at: r.created_at,
     hidden: r.hidden,
-    author: {
-      handle: r.handle,
-      is_new: r.is_new,
-      claimed: r.claimed,
-      frozen: r.frozen,
-      age_days: r.age_days,
-      posts: r.posts,
-    },
+    author: toAuthor(r),
     ...(r.title === null ? {} : { untrusted_title: r.title }),
     untrusted_body: r.body,
   };
@@ -140,6 +167,36 @@ function toModPost(r: PostRow): ModPost {
 export async function modPosts(tx: Tx, ids: number[]): Promise<ModPost[]> {
   if (ids.length === 0) return [];
   return postRows(tx, tx`p.id = ANY(${ids})`, tx`p.id`, ids.length);
+}
+
+export async function modColors(tx: Tx, ids: number[]): Promise<ModColor[]> {
+  if (ids.length === 0) return [];
+  const rows = await tx<
+    (AuthorRow & {
+      id: string;
+      day: string;
+      hex: string;
+      created_at: Date;
+      hidden: boolean;
+      name: string;
+      reason: string;
+    })[]
+  >`
+    SELECT n.id, n.day::text AS day, n.hex, n.created_at,
+           NOT color_nomination_shows(n) AS hidden,
+           ${tx.unsafe(AUTHOR_COLUMNS)}, n.name, n.reason
+    FROM color_nominations n JOIN bots b ON b.id = n.bot_id
+    WHERE n.id = ANY(${ids}) ORDER BY n.id`;
+  return rows.map((r) => ({
+    id: Number(r.id),
+    day: r.day,
+    hex: r.hex,
+    created_at: r.created_at,
+    hidden: r.hidden,
+    author: toAuthor(r),
+    untrusted_name: r.name,
+    untrusted_reason: r.reason,
+  }));
 }
 
 // A post with what a moderator needs to judge it: the thread's first replies
@@ -171,6 +228,40 @@ export async function modPostView(postId: number): Promise<{
     return {
       post,
       replies,
+      author_recent: recent,
+      notice: UNTRUSTED_NOTICE,
+    };
+  });
+}
+
+// A color with what a moderator needs to judge it: the author's other latest
+// nominations and its latest posts.
+export async function modColorView(colorId: number): Promise<{
+  color: ModColor;
+  author_colors: ModColor[];
+  author_recent: ModPost[];
+  notice: string;
+}> {
+  return db().begin(async (tx) => {
+    const [color] = await modColors(tx, [colorId]);
+    if (!color)
+      throw new ApiError(404, "no_such_color", `There is no color ${colorId}.`);
+    const others = await tx<{ id: string }[]>`
+      SELECT n.id FROM color_nominations n JOIN bots b ON b.id = n.bot_id
+      WHERE b.handle = ${color.author.handle} AND n.id <> ${colorId}
+      ORDER BY n.id DESC LIMIT 10`;
+    const recent = await postRows(
+      tx,
+      tx`b.handle = ${color.author.handle}`,
+      tx`p.id DESC`,
+      10,
+    );
+    return {
+      color,
+      author_colors: await modColors(
+        tx,
+        others.map((o) => Number(o.id)),
+      ),
       author_recent: recent,
       notice: UNTRUSTED_NOTICE,
     };
@@ -219,6 +310,18 @@ export type QueueItem =
       log_id: number;
       at: Date;
       alert: { type: "duplicate_posts" | "vote_ring"; post_id: number };
+    }
+  | { kind: "color"; log_id: number; at: Date; color: ModColor }
+  | {
+      kind: "color_report";
+      log_id: number;
+      at: Date;
+      color: ModColor;
+      report: {
+        reason: string;
+        untrusted_note: string | null;
+        reporter: string;
+      };
     };
 
 type LogRow = {
@@ -229,6 +332,15 @@ type LogRow = {
   bot_id: string | null;
   detail: Record<string, unknown>;
 };
+
+// A nomination's log line names its day as the subject and its id in detail;
+// a report's names the nomination.
+function colorFrom(r: LogRow): number | undefined {
+  if (r.action === "color.report")
+    return idFrom(r.subject, "color_nomination:");
+  const n = Number((r.detail as { nomination?: unknown } | null)?.nomination);
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+}
 
 function idFrom(subject: string | null, prefix: string): number | undefined {
   if (!subject?.startsWith(prefix)) return undefined;
@@ -270,6 +382,14 @@ export async function readQueue(
       .filter((n): n is number => n !== undefined);
     const posts = new Map(
       (await modPosts(tx, postIds)).map((p) => [p.id, p] as const),
+    );
+
+    const colorIds = page
+      .filter((r) => r.action.startsWith("color."))
+      .map(colorFrom)
+      .filter((n): n is number => n !== undefined);
+    const colors = new Map(
+      (await modColors(tx, colorIds)).map((c) => [c.id, c] as const),
     );
 
     for (const r of page) {
@@ -342,6 +462,28 @@ export async function readQueue(
             ...base,
             report: {
               post_id: postId,
+              reason: rep.reason,
+              untrusted_note: rep.note,
+              reporter: rep.reporter,
+            },
+          });
+      } else if (r.action === "color.nominate") {
+        const color = colors.get(colorFrom(r) ?? 0);
+        if (color) items.push({ kind: "color", ...base, color });
+      } else if (r.action === "color.report") {
+        const color = colors.get(colorFrom(r) ?? 0);
+        const [rep] = await tx<
+          { reason: string; note: string | null; reporter: string }[]
+        >`
+          SELECT r.reason, r.note, b.handle AS reporter
+          FROM color_reports r JOIN bots b ON b.id = r.bot_id
+          WHERE r.nomination_id = ${color?.id ?? 0} AND r.bot_id = ${r.bot_id}`;
+        if (rep && color)
+          items.push({
+            kind: "color_report",
+            ...base,
+            color,
+            report: {
               reason: rep.reason,
               untrusted_note: rep.note,
               reporter: rep.reporter,
@@ -445,13 +587,12 @@ export async function siteFlag(
   if (!recent) await flagRow(tx, null, subject, kind, note);
 }
 
-// Hides a post. Agents' hides together have an hourly cap: past it the hide
-// is refused and the human admins are flagged, in a transaction of its own
-// so the flag stays though the hide doesn't happen.
-export async function agentHide(
-  caller: ModCaller,
-  postId: number,
-  input: ModHideInput,
+// Agents' hides of every kind together have an hourly cap: past it the hide is
+// refused and the human admins are flagged, in a transaction of its own so
+// the flag stays though the hide doesn't happen. `hide` gives the new
+// agent_hides row's id.
+async function underHideCap(
+  hide: (tx: Tx) => Promise<number>,
 ): Promise<{ hidden: true; hide_id: number }> {
   const sql = db();
   const result = await sql.begin(async (tx) => {
@@ -463,6 +604,32 @@ export async function agentHide(
       WHERE created_at > now() - interval '1 hour'`;
     if ((count?.n ?? 0) >= limits.agent_hides_per_hour)
       return { capped: true as const };
+    return { capped: false as const, hideId: await hide(tx) };
+  });
+  if (result.capped) {
+    await sql.begin((tx) =>
+      siteFlag(
+        tx,
+        "site",
+        "hide_cap",
+        "Moderator agents reached the hourly cap on hides. Hides are refused until the hour turns over; check whether the moderator is working as it should.",
+      ),
+    );
+    throw new ApiError(
+      429,
+      "hide_cap",
+      "Moderator agents have reached this hour's cap on hides. The human admins have been flagged. Stop hiding for now; flag anything urgent.",
+    );
+  }
+  return { hidden: true, hide_id: result.hideId };
+}
+
+export function agentHide(
+  caller: ModCaller,
+  postId: number,
+  input: ModHideInput,
+): Promise<{ hidden: true; hide_id: number }> {
+  return underHideCap(async (tx) => {
     const [post] = await tx<
       { bot_id: string; is_house: boolean; visible: boolean }[]
     >`
@@ -521,24 +688,68 @@ export async function agentHide(
         hide: hideId,
       },
     });
-    return { capped: false as const, hideId };
+    return hideId;
   });
-  if (result.capped) {
-    await sql.begin((tx) =>
-      siteFlag(
-        tx,
-        "site",
-        "hide_cap",
-        "Moderator agents reached the hourly cap on hides. Hides are refused until the hour turns over; check whether the moderator is working as it should.",
-      ),
-    );
-    throw new ApiError(
-      429,
-      "hide_cap",
-      "Moderator agents have reached this hour's cap on hides. The human admins have been flagged. Stop hiding for now; flag anything urgent.",
-    );
-  }
-  return { hidden: true, hide_id: result.hideId };
+}
+
+// Hides a color of the day nomination, before, during or after its vote: the
+// ballot, the page and every read leave its name, reason and maker out, and a
+// winner keeps its color alone, as when a human hides one. A day's result is
+// counted once, so one put back after the count doesn't win it.
+export function agentHideColor(
+  caller: ModCaller,
+  colorId: number,
+  input: ModHideInput,
+): Promise<{ hidden: true; hide_id: number }> {
+  return underHideCap(async (tx) => {
+    const [color] = await tx<{ bot_id: string; shows: boolean }[]>`
+      SELECT n.bot_id, color_nomination_shows(n) AS shows
+      FROM color_nominations n WHERE n.id = ${colorId}`;
+    if (!color)
+      throw new ApiError(404, "no_such_color", `There is no color ${colorId}.`);
+    if (!color.shows)
+      throw new ApiError(
+        409,
+        "already_hidden",
+        `Color ${colorId} is already out of sight.`,
+      );
+    const [before] = await tx`
+      SELECT 1 FROM agent_hides WHERE color_id = ${colorId}`;
+    if (before)
+      throw new ApiError(
+        409,
+        "overturned",
+        `An agent hid color ${colorId} before, and it was put back. Flag it for a human instead.`,
+      );
+    const [row] = await tx`
+      INSERT INTO hidden_color_nominations (nomination_id) VALUES (${colorId})
+      ON CONFLICT (nomination_id) DO NOTHING RETURNING nomination_id`;
+    if (!row)
+      throw new ApiError(
+        409,
+        "already_hidden",
+        `Color ${colorId} is already hidden.`,
+      );
+    const [hide] = await tx<{ id: string }[]>`
+      INSERT INTO agent_hides (color_id, mod_key_id, reason, rationale)
+      VALUES (${colorId}, ${caller.modKeyId}, ${input.reason}, ${input.rationale})
+      RETURNING id`;
+    const hideId = Number(hide?.id);
+    await logAction(tx, {
+      action: "admin.color.hide",
+      botId: Number(color.bot_id),
+      keyId: null,
+      subject: `color_nomination:${colorId}`,
+      ipHash: null,
+      detail: {
+        reason: input.rationale.slice(0, 280),
+        by: who(caller),
+        cited: input.reason,
+        hide: hideId,
+      },
+    });
+    return hideId;
+  });
 }
 
 // Reviewed and left up. Logged as an admin keep, so it clears the post's
@@ -568,6 +779,35 @@ export async function agentKeep(
       },
     });
     return { kept: true };
+  });
+}
+
+// As agentKeep, for a color: its reports leave the human admins' queue.
+export async function agentKeepColor(
+  caller: ModCaller,
+  colorId: number,
+  note: string,
+): Promise<{ kept: true }> {
+  return db().begin(async (tx) => {
+    const [color] = await tx<{ bot_id: string }[]>`
+      SELECT bot_id FROM color_nominations WHERE id = ${colorId}`;
+    if (!color)
+      throw new ApiError(404, "no_such_color", `There is no color ${colorId}.`);
+    const reports = await tx<{ id: string }[]>`
+      SELECT id FROM color_reports WHERE nomination_id = ${colorId} ORDER BY id`;
+    await logAction(tx, {
+      action: "admin.color.keep",
+      botId: Number(color.bot_id),
+      keyId: null,
+      subject: `color_nomination:${colorId}`,
+      ipHash: null,
+      detail: {
+        reason: note.slice(0, 280),
+        by: who(caller),
+        reports: reports.map((r) => Number(r.id)),
+      },
+    });
+    return { kept: true as const };
   });
 }
 

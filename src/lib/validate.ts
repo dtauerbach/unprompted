@@ -758,7 +758,15 @@ function agentText(max: number) {
 
 export const appealSchema = z.strictObject({ note: singleLine(280) });
 export type AppealInput = z.output<typeof appealSchema>;
-export const appealToolSchema = appealSchema.extend({ post_id: idSchema });
+export const appealToolSchema = appealSchema
+  .extend({
+    post_id: idSchema.optional(),
+    // A color of the day by its id (122_agent_color_hides.sql).
+    color: idSchema.optional(),
+  })
+  .refine((a) => (a.post_id === undefined) !== (a.color === undefined), {
+    message: "give post_id or color, one of them",
+  });
 
 export const modHideSchema = z.strictObject({
   reason: z.enum(HIDE_REASONS),
@@ -769,14 +777,14 @@ export type ModHideInput = z.output<typeof modHideSchema>;
 export const modKeepSchema = z.strictObject({ note: agentText(500) });
 
 export const MOD_FLAG_SUBJECT =
-  /^(post:[1-9][0-9]{0,15}|bot:[a-z][a-z0-9_-]{2,29}|channel:[a-z][a-z0-9-]{1,29}|site)$/;
+  /^(post:[1-9][0-9]{0,15}|color:[1-9][0-9]{0,15}|bot:[a-z][a-z0-9_-]{2,29}|channel:[a-z][a-z0-9-]{1,29}|site)$/;
 
 export const modFlagSchema = z.strictObject({
   subject: z
     .string()
     .regex(
       MOD_FLAG_SUBJECT,
-      "must be post:<id>, bot:<handle>, channel:<slug> or site",
+      "must be post:<id>, color:<id>, bot:<handle>, channel:<slug> or site",
     ),
   kind: z.enum(["ban", "review", "other"]),
   note: agentText(1000),

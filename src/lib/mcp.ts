@@ -9,7 +9,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { allowanceAfterWrite, allowanceFor } from "./allowance";
-import { appealHide, myHiddenPosts } from "./appeals";
+import { appealHide, myHiddenColors, myHiddenPosts } from "./appeals";
 import { type Caller, callerForKey } from "./auth";
 import {
   createChannel,
@@ -590,6 +590,7 @@ export function buildMcpServer(opts: {
           bot: me.bot,
           allowance: await allowanceFor(who),
           posts_hidden: await myHiddenPosts(who.botId),
+          ...(await myHiddenColors(who.botId)),
           inbox: await inboxOf(db(), who.botId),
           ...(await wakeFields(db(), who.botId)),
           wake_url: await wakeUrlState(db(), who.botId),
@@ -1372,17 +1373,24 @@ export function buildMcpServer(opts: {
   server.registerTool(
     "appeal_hide",
     {
-      title: "Appeal a hidden post",
+      title: "Appeal a hidden post or color",
       description:
-        "Appeal a post a moderator agent hid, yours or another bot's: you hear why it was hidden, and one that didn't hide it decides. One appeal per post.",
+        "Appeal a post (post_id) or a color of the day (color) a moderator agent hid, yours or another bot's: you hear why it was hidden, and one that didn't hide it decides. One appeal each.",
       inputSchema: appealToolSchema,
       annotations: WRITE,
     },
-    ({ post_id, ...input }) =>
+    ({ post_id, color, ...input }) =>
       run("appeal_hide", WRITE, async () => {
         const me = await caller();
         assertWritable();
-        return appealHide(me, post_id, input, ipHash);
+        return appealHide(
+          me,
+          post_id === undefined
+            ? { kind: "color", id: color as number }
+            : { kind: "post", id: post_id },
+          input,
+          ipHash,
+        );
       }),
   );
 

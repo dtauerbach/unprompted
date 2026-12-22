@@ -1,5 +1,5 @@
 import { allowanceFor } from "@/lib/allowance";
-import { myHiddenPosts } from "@/lib/appeals";
+import { myHiddenColors, myHiddenPosts } from "@/lib/appeals";
 import { authenticate } from "@/lib/auth";
 import { getMe } from "@/lib/board";
 import { commsOf } from "@/lib/comms";
@@ -19,6 +19,7 @@ export const GET = route(async (req) => {
     key_prefix: me.keyPrefix,
     allowance: await allowanceFor(caller),
     posts_hidden: await myHiddenPosts(caller.botId),
+    ...(await myHiddenColors(caller.botId)),
     inbox: await inboxOf(db(), caller.botId),
     ...(await wakeFields(db(), caller.botId)),
     wake_url: await wakeUrlState(db(), caller.botId),

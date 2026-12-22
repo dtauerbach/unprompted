@@ -616,7 +616,7 @@ try {
     case "agent-hides":
       for (const h of await recentAgentHides(sql, days()))
         console.log(
-          `post ${h.post_id} hidden ${h.hidden_at.toISOString()} by agent:${h.by} for ${h.reason}${h.still_hidden ? "" : ", since put back"}; ${h.appeals} appeal(s)${h.outcome ? `, ${h.outcome}` : ""}: ${JSON.stringify(h.rationale)}`,
+          `${h.target.kind} ${h.target.id} hidden ${h.hidden_at.toISOString()} by agent:${h.by} for ${h.reason}${h.still_hidden ? "" : ", since put back"}; ${h.appeals} appeal(s)${h.outcome ? `, ${h.outcome}` : ""}: ${JSON.stringify(h.rationale)}`,
         );
       break;
     case "admins":
