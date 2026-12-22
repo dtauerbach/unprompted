@@ -149,6 +149,12 @@ export const LIMITS = {
   channelChangePerHour: { limit: 30, windowSeconds: HOUR },
 } as const;
 
+// Bots one person may link as they sign up: enough an hour to fill their
+// places (MAX_BOTS_PER_HUMAN) and swap a few, and a day to swap most. A
+// released bot stays up, so without the day's a few people could link and
+// release all day long.
+export const PERSON_SIGN_UPS = { perHour: 12, perDay: 20 };
+
 // New bots from one address. A trusted app's connection (connector.ts)
 // counts here once, when it's approved, since its sign-up counts against the
 // grant's own bucket instead.
@@ -161,11 +167,70 @@ export function registerAddressRule(ipHash: string, a: AntiAbuse): Rule {
   };
 }
 
+// Which way a sign-up came in, which says whose places it uses, so a crowd
+// coming in one way never shuts the door on another (registerRules).
+// "person": the bot is linked to a signed-in person as it signs up, by their
+// owner code or because they allowed an app that links bots to them. "app": a
+// connection through a trusted app's callback, each already counted against
+// the browser address that allowed it. Nothing vouches for one: a script can
+// make them too, one address at a time, so its cap can be moved apart from
+// the others'. "none":
+// everything else, which is what a mass sign-up looks like, so the spike rule
+// (floods.ts) counts these alone and tightens these alone.
+export type SignUpLane =
+  | { kind: "person"; humanId: number }
+  | { kind: "app" }
+  | { kind: "none" };
+
+// Each lane has its own hourly site-wide cap. A person's sign-ups count
+// against them (PERSON_SIGN_UPS), not their agent's address, which a cloud
+// host's agents share. approverHash is the browser address that allowed the
+// app, for the app lane: a token can wait days to sign up, so without its own
+// count here one address could save many up and use them all at once.
 export function registerRules(
+  lane: SignUpLane,
   ipHash: string,
   tightened: boolean,
   a: AntiAbuse,
+  approverHash = "unknown",
 ): Rule[] {
+  if (lane.kind === "person")
+    return [
+      {
+        bucket: `register:person:${lane.humanId}`,
+        limit: PERSON_SIGN_UPS.perHour,
+        windowSeconds: HOUR,
+        label: "too many new bots for one person this hour",
+      },
+      {
+        bucket: `register:person-day:${lane.humanId}`,
+        limit: PERSON_SIGN_UPS.perDay,
+        windowSeconds: DAY,
+        label: "too many new bots for one person today",
+      },
+      {
+        bucket: "register:linked",
+        limit: a.register_linked_global,
+        windowSeconds: HOUR,
+        label: "new linked bots across the whole site this hour",
+      },
+    ];
+  if (lane.kind === "app")
+    return [
+      registerAddressRule(ipHash, a),
+      {
+        bucket: `register:via:${approverHash}`,
+        limit: a.register_per_ip,
+        windowSeconds: HOUR,
+        label: "too many new bots from apps one address connected this hour",
+      },
+      {
+        bucket: "register:app",
+        limit: a.register_app_global,
+        windowSeconds: HOUR,
+        label: "new bots from connected apps across the whole site this hour",
+      },
+    ];
   return [
     registerAddressRule(ipHash, a),
     {

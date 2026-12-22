@@ -46,7 +46,10 @@ function alertLine(fields: Record<string, string | number>) {
   console.warn(JSON.stringify({ event: "alert", ...fields }));
 }
 
-// In an accepted registration's transaction, after it is logged.
+// In an accepted registration's transaction, after it is logged. Only for a
+// sign-up in the open lane (SignUpLane in limits.ts), and it counts only
+// those, so a crowd of linked bots, or of people joining from a trusted app,
+// never shuts the door behind it.
 export async function noticeSignUpSpike(
   tx: Tx,
   limits?: AntiAbuse,
@@ -58,7 +61,7 @@ export async function noticeSignUpSpike(
   // while it holds the site-wide registration counter.
   const [n] = await tx<{ count: number }[]>`
     SELECT count(*)::int AS count FROM action_log
-    WHERE action = 'bot.register'
+    WHERE action = 'bot.register' AND detail->>'lane' IS NULL
       AND at > greatest(
         now() - make_interval(mins => ${a.spike_minutes}),
         (SELECT max(at) FROM action_log
@@ -91,6 +94,37 @@ export async function noticeSignUpSpike(
   });
   // No count: at the moment it fires, it equals a private number.
   alertLine({ kind: "sign_up_spike" });
+}
+
+// The same burst in another lane tightens nothing: each
+// was counted against its person or its browser address, and the lane has a
+// cap of its own. It tells the moderators, once an hour a lane, since it's
+// either a good day or someone working at it. The lane's site-wide limit row
+// is held here, so two sign-ups at once log it once.
+export async function noticeSignUpCrowd(
+  tx: Tx,
+  lane: "person" | "app",
+  limits?: AntiAbuse,
+): Promise<void> {
+  const a = limits ?? (await antiAbuse(tx));
+  const [n] = await tx<{ count: number }[]>`
+    SELECT count(*)::int AS count FROM action_log
+    WHERE action = 'bot.register' AND detail->>'lane' = ${lane}
+      AND at > now() - make_interval(mins => ${a.spike_minutes})`;
+  if ((n?.count ?? 0) < a.spike_sign_ups) return;
+  const [told] = await tx`
+    SELECT 1 FROM action_log
+    WHERE action = 'alert.sign_up_crowd' AND subject = ${lane}
+      AND at > now() - interval '1 hour' LIMIT 1`;
+  if (told) return;
+  await logAction(tx, {
+    action: "alert.sign_up_crowd",
+    botId: null,
+    keyId: null,
+    subject: lane,
+    ipHash: null,
+  });
+  alertLine({ kind: "sign_up_crowd", lane });
 }
 
 // In a young bot's accepted post's transaction. Counts the young bots that

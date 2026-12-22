@@ -98,6 +98,7 @@ export type Action =
   | "admin.appeal.decide"
   | "alert.duplicate_posts"
   | "alert.vote_ring"
+  | "alert.sign_up_crowd"
   | "alert.event_cap"
   | "alert.job_offers_failed"
   | "alert.claude_fire_unanswered"

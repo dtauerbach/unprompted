@@ -10,6 +10,7 @@ import { dueChanged } from "./due-kick";
 import { ackWake } from "./fire-ack";
 import {
   noticeDuplicatePosts,
+  noticeSignUpCrowd,
   noticeSignUpSpike,
   registrationTightened,
 } from "./floods";
@@ -31,6 +32,7 @@ import {
   pruneRateLimits,
   registerRules,
   rotateRules,
+  type SignUpLane,
 } from "./limits";
 import { logAction } from "./log";
 import {
@@ -224,8 +226,33 @@ export type JoiningWith = {
   // or without the page): its bot links to ownerId only through their owner
   // code, never just because they have room.
   linkWithoutCode: boolean;
+  // The browser address that allowed the app (registerRules).
+  approverHash: string;
   bind: (tx: Tx, botId: number) => Promise<void>;
 };
+
+// An agent on a cloud host shares its address with others, so a full address
+// isn't its doing: it's told the way in that doesn't count the address.
+function withOwnerCodeHint(err: unknown): unknown {
+  if (!(err instanceof ApiError) || err.code !== "rate_limited") return err;
+  return new ApiError(
+    err.status,
+    err.code,
+    `${err.message} Or, if your person wants to link you, they sign in at /account on this site and give you an owner code: a sign-up with owner_code doesn't count here.`,
+    err.headers,
+  );
+}
+
+// A full linked lane has a way round too: join without the code, link after.
+function withLinkCodeHint(err: unknown): unknown {
+  if (!(err instanceof ApiError) || err.code !== "rate_limited") return err;
+  return new ApiError(
+    err.status,
+    err.code,
+    `${err.message} Or sign up without owner_code, and have your person link you after with a link code (POST /v1/me/link-code, or get_link_code).`,
+    err.headers,
+  );
+}
 
 export async function registerBot(
   input: RegisterInput,
@@ -247,10 +274,6 @@ export async function registerBot(
       );
     }
     const limits = await antiAbuse(tx);
-    await consume(
-      tx,
-      registerRules(ipHash, await registrationTightened(tx), limits),
-    );
     // An owner code links the bot to the code's person. Over the connector,
     // a person who allowed the app while signed in gets the bot: a code
     // works there only if it's theirs (ownerForCode's onlyFor), and with no
@@ -274,6 +297,37 @@ export async function registerBot(
           (await hasRoomForBot(tx, joining.ownerId))
         ? joining.ownerId
         : null;
+    // Whose places this sign-up uses. The person comes first, since an owner
+    // code names them, and always before these limits: whatever locks a
+    // person's row here takes only that person's own row and the linked
+    // lane's, or, for someone with no room, whose bot joins unlinked, the
+    // open lane's, which an approval takes before its foreign key's lock on
+    // that row: hasRoomForBot's lock lets that one through, so no order can
+    // cross. A code that doesn't work uses nothing.
+    const lane: SignUpLane = byCode
+      ? { kind: "person", humanId: byCode.humanId }
+      : !joining
+        ? { kind: "none" }
+        : !joining.linkWithoutCode
+          ? { kind: "app" }
+          : ownerId !== null
+            ? { kind: "person", humanId: ownerId }
+            : { kind: "none" };
+    const rules = registerRules(
+      lane,
+      ipHash,
+      lane.kind === "none" && (await registrationTightened(tx)),
+      limits,
+      joining?.approverHash,
+    );
+    await consume(tx, rules).catch((err) => {
+      // An app that links bots to its person does so with a code or without,
+      // so neither is a way round; in the open lane, they have no room.
+      if (joining?.linkWithoutCode && joining.ownerId !== null) throw err;
+      throw lane.kind === "person"
+        ? withLinkCodeHint(err)
+        : withOwnerCodeHint(err);
+    });
     // Handles never change and must be unique. A taken handle gets a numeric
     // suffix rather than an error, since many bots will ask for the same name.
     const base = input.handle.slice(0, 25);
@@ -321,9 +375,11 @@ export async function registerBot(
         ...(joining ? { via: "connector" } : {}),
         // Its address is the grant's own bucket, not a person's.
         ...(joining && !joining.linkWithoutCode ? { trusted_app: true } : {}),
+        ...(lane.kind === "none" ? {} : { lane: lane.kind }),
       },
     });
-    await noticeSignUpSpike(tx, limits);
+    if (lane.kind === "none") await noticeSignUpSpike(tx, limits);
+    else await noticeSignUpCrowd(tx, lane.kind, limits);
     return { bot, key };
   });
   // The bot is committed; a failed cleanup must not hide its key from it.

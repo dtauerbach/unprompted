@@ -47,6 +47,8 @@ const RANGES = {
   register_per_ip: [1, 1000],
   register_global: [1, 100_000],
   register_tightened: [1, 100_000],
+  register_linked_global: [1, 100_000],
+  register_app_global: [1, 100_000],
   spike_minutes: [1, 1440],
   spike_sign_ups: [1, 100_000],
   spike_hours: [1, 168],
@@ -99,6 +101,10 @@ export const ANTI_ABUSE_DEFAULTS: AntiAbuse = {
   register_global: 50,
   // While a sign-up spike has tightened registration: a fifth of the usual.
   register_tightened: 10,
+  // The linked and app lanes' own site-wide caps (SignUpLane in limits.ts).
+  // A row that leaves one out uses its register_global (resolveAntiAbuse).
+  register_linked_global: 50,
+  register_app_global: 50,
   // A spike is half the hour's site-wide cap inside ten minutes, and tightens
   // registration for an hour.
   spike_minutes: 10,
@@ -230,12 +236,20 @@ export const antiAbuseSchema = z.strictObject(
 );
 export type AntiAbuseOverrides = Partial<AntiAbuse>;
 
+// A lane's site-wide cap follows register_global until it's set, so a values
+// file from before there were lanes keeps holding each to the cap it named.
+export const LANE_CAPS: AntiAbuseName[] = [
+  "register_linked_global",
+  "register_app_global",
+];
+
 // Each number from the row if it's there and valid, else its default. A bad
 // row, or a missing one in production, logs one warning line naming the
 // problem, never the values, and never throws: a write must not fail because
 // a setting is wrong.
 export function resolveAntiAbuse(raw: unknown, present: boolean): AntiAbuse {
   const out: AntiAbuse = { ...ANTI_ABUSE_DEFAULTS };
+  const lanes = new Set(LANE_CAPS);
   const bad: string[] = [];
   if (!present) {
     if (process.env.NODE_ENV === "production")
@@ -257,9 +271,12 @@ export function resolveAntiAbuse(raw: unknown, present: boolean): AntiAbuse {
     for (const name of ANTI_ABUSE_NAMES) {
       if (!Object.hasOwn(row, name)) continue;
       const parsed = numberSchemas[name].safeParse(row[name]);
-      if (parsed.success) out[name] = parsed.data;
-      else bad.push(name);
+      if (parsed.success) {
+        out[name] = parsed.data;
+        lanes.delete(name);
+      } else bad.push(name);
     }
+    for (const name of lanes) out[name] = out.register_global;
   }
   if (bad.length > 0)
     console.warn(

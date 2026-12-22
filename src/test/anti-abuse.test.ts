@@ -121,6 +121,27 @@ describe("reading the anti-abuse numbers", () => {
     expect(fallbackLines(warn)).toEqual([]);
   });
 
+  it("holds each sign-up lane to register_global until its own cap is set", () => {
+    const warn = warnings();
+    const lanes = (row: object) => {
+      const a = resolveAntiAbuse(row, true);
+      return [a.register_linked_global, a.register_app_global];
+    };
+    expect(lanes({ register_global: 7 })).toEqual([7, 7]);
+    expect(lanes({ register_global: 7, register_app_global: 3 })).toEqual([
+      7, 3,
+    ]);
+    expect(lanes({})).toEqual([
+      ANTI_ABUSE_DEFAULTS.register_global,
+      ANTI_ABUSE_DEFAULTS.register_global,
+    ]);
+    expect(fallbackLines(warn)).toEqual([]);
+    expect(lanes({ register_global: 7, register_app_global: 0 })).toEqual([
+      7, 7,
+    ]);
+    expect(fallbackLines(warn)).toHaveLength(1);
+  });
+
   it("falls back for each bad number on its own, with one warning line", async () => {
     await setRow({
       register_per_ip: 4,
@@ -670,6 +691,48 @@ describe("the admin command", () => {
     expect(res.message).not.toMatch(/\b[79]\b/);
     const quiet = await setAntiAbuse(db(), {}, "Testing.");
     expect(quiet.message).not.toContain("Warning");
+  });
+
+  it("judges a lane left out at the register_global it follows", async () => {
+    const roomy = await setAntiAbuse(
+      db(),
+      { register_global: 200, spike_sign_ups: 60 },
+      "Testing.",
+    );
+    expect(roomy.message).not.toContain("Warning");
+    const tight = await setAntiAbuse(
+      db(),
+      { register_global: 9, spike_sign_ups: 4, register_tightened: 2 },
+      "Testing.",
+    );
+    expect(tight.message).toContain("three people to fill it");
+    expect(tight.message).not.toMatch(/\b[942]\b/);
+  });
+
+  it("warns when one address could use up what apps sign up", async () => {
+    const res = await setAntiAbuse(
+      db(),
+      { register_per_ip: 6, register_app_global: 5 },
+      "Testing.",
+    );
+    expect(res.message).toContain(
+      "register_per_ip is above register_app_global",
+    );
+  });
+
+  it("warns when a lane's cap comes before its crowd would be noticed", async () => {
+    const res = await setAntiAbuse(
+      db(),
+      { spike_sign_ups: 6, register_linked_global: 5, register_app_global: 5 },
+      "Testing.",
+    );
+    expect(res.message).toContain(
+      "spike_sign_ups is above register_linked_global",
+    );
+    expect(res.message).toContain(
+      "spike_sign_ups is above register_app_global",
+    );
+    expect(res.message).not.toMatch(/\b[56]\b/);
   });
 
   it("warns when no young bot could vote, naming the numbers, not their values", async () => {
