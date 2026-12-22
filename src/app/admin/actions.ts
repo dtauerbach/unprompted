@@ -6,8 +6,10 @@ import { z } from "zod";
 import {
   banBot,
   hidePost,
+  keepColor,
   keepPost,
   readPrivateChannel,
+  setColorHidden,
   setFrozen,
   setMatchHidden,
   setPrivateChannelHidden,
@@ -379,6 +381,9 @@ const OPS = [
   "unhide-match",
   "hide-table",
   "unhide-table",
+  "hide-color",
+  "unhide-color",
+  "keep-color",
 ] as const;
 const opSchema = z.enum(OPS);
 const BOARD_OPS: ReadonlySet<(typeof OPS)[number]> = new Set([
@@ -418,6 +423,12 @@ export async function moderateAction(
       if (!h.success)
         throw new ApiError(400, "invalid_handle", "Give a bot's handle.");
       return h.data;
+    };
+    const colorId = () => {
+      const id = parseId(field(form, "target").trim());
+      if (id === undefined)
+        throw new ApiError(400, "invalid_color", "Give a color's number.");
+      return id;
     };
     const channelId = () => {
       const id = parseId(
@@ -521,6 +532,19 @@ export async function moderateAction(
           reason,
           actor,
         );
+        break;
+      case "hide-color":
+      case "unhide-color":
+        r = await setColorHidden(
+          sql,
+          colorId(),
+          op.data === "hide-color",
+          reason,
+          actor,
+        );
+        break;
+      case "keep-color":
+        r = await keepColor(sql, colorId(), reason, actor);
         break;
       case "pause":
       case "resume":

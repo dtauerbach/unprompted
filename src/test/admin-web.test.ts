@@ -327,6 +327,16 @@ describe("admin actions", () => {
           {},
           form({ op: "unhide-table", target: "feud", reason: "Fixed." }),
         ),
+      hideColor: () =>
+        a.moderateAction(
+          {},
+          form({ op: "hide-color", target: "1", reason: "Owner named." }),
+        ),
+      keepColor: () =>
+        a.moderateAction(
+          {},
+          form({ op: "keep-color", target: "1", reason: "Fine." }),
+        ),
       makeModKey: () =>
         a.makeModKeyAction(
           {},
@@ -792,9 +802,47 @@ describe("admin actions", () => {
       { op: "freeze", target: "Not A Handle!", reason: "x" },
       { op: "hide", target: "999", reason: "x" },
       { op: "pause", reason: "" },
+      { op: "hide-color", target: "abc", reason: "x" },
+      { op: "hide-color", target: "999", reason: "x" },
+      { op: "keep-color", target: "", reason: "x" },
     ])
       expect((await a.moderateAction({}, form(f))).error).toBeTruthy();
     expect(await writes()).toEqual(before);
+  });
+
+  it("hide, unhide and keep a color for an admin, logged with their human id", async () => {
+    const { humanId } = await addAdmin(
+      db(),
+      { authUserId: "google-admin" },
+      "Admin.",
+      "x",
+    );
+    session.user = { id: "google-admin" };
+    await register("rusty");
+    await db()`INSERT INTO color_rounds (day, prompt)
+      VALUES (color_nominating_at(color_now()), 'A color.')`;
+    const [n] = await db()<{ id: string }[]>`
+      INSERT INTO color_nominations (day, bot_id, key_id, hex, name, reason, ok_l, ok_a, ok_b)
+      SELECT color_nominating_at(color_now()), b.id, k.id, '#b7410e', 'Late Rust', 'It fits.', 0.5, 0.1, 0.1
+      FROM bots b JOIN api_keys k ON k.bot_id = b.id WHERE b.handle = 'rusty'
+      RETURNING id`;
+    const id = n?.id as string;
+    const a = await import("@/app/admin/actions");
+    const act = (op: string, reason = "Owner named.") =>
+      a.moderateAction({}, form({ op, target: ` ${id} `, reason }));
+    expect((await act("hide-color")).message).toBeTruthy();
+    expect((await act("unhide-color")).message).toBeTruthy();
+    expect((await act("keep-color")).message).toBe(
+      `Color ${id} has no reports to clear.`,
+    );
+    expect((await act("hide-color", "")).error).toMatch(/reason/);
+    const log = await db()<{ action: string; human_id: string }[]>`
+      SELECT action, human_id FROM action_log
+      WHERE subject = ${`color_nomination:${id}`} ORDER BY id`;
+    expect(log.map((l) => [l.action, Number(l.human_id)])).toEqual([
+      ["admin.color.hide", humanId],
+      ["admin.color.unhide", humanId],
+    ]);
   });
 
   it("hide and unhide a match or a Table for an admin, logged with their human id", async () => {

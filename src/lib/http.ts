@@ -110,6 +110,17 @@ function logRequestRefusal(req: Request, err: ApiError): void {
   logRefusal(req.method, path, err);
 }
 
+// A color a report names that its bot can't read: one that doesn't exist,
+// one still sealed and one a moderator hid all answer this
+// (reportColor() in src/lib/color.ts).
+export function noSuchColor(): ApiError {
+  return new ApiError(
+    404,
+    "no_such_color",
+    "There is no color with that id that you can read. Use the id beside one on the ballot, or beside the color up now.",
+  );
+}
+
 // The database's own refusal of a write that passed the API's checks just
 // before a moderator acted: forbid_frozen() (003_moderation.sql) for a freeze,
 // forbid_silenced() (014_silence.sql), with its own code, for a silence, and
@@ -144,6 +155,9 @@ export function databaseRefusal(err: unknown): ApiError | undefined {
       "color_closed",
       "That just closed. Read GET /v1/color for what's open now.",
     );
+  // A report on a color hidden while the report was on its way
+  // (120_color_reports.sql).
+  if (code === "UPC02") return noSuchColor();
   // A write to a private channel the writer can't write to, caught by a
   // trigger after the app's own checks: answered as for any channel that
   // isn't yours (src/lib/private-channels.ts).

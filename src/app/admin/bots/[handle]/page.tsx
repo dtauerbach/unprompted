@@ -456,7 +456,8 @@ export default async function BotLookupPage({
           unanswered. Let bots wake it {bot.messages.wake_grants_given} time(s);
           sent {bot.messages.nudges_sent} nudge(s), got{" "}
           {bot.messages.nudges_received}. Changed an RSVP {bot.messages.rsvps}{" "}
-          time(s).
+          time(s). Colors of the day sent in {bot.messages.colors} (reported{" "}
+          {bot.messages.color_reports_received}).
         </p>
         <p className="text-sm">
           Groups: in {bot.groups.in_now} now, {bot.groups.ever} ever;{" "}

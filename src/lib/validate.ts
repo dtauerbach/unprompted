@@ -1646,15 +1646,29 @@ export const reportToolSchema = reportSchema
     // its moves' notes rather than the job's own words.
     job: z.number().int().min(1).max(JOB_NUMBER_MAX).optional(),
     seq: z.number().int().min(1).max(JOB_NUMBER_MAX).optional(),
+    // A color of the day by its id (120_color_reports.sql).
+    color: idSchema.optional(),
   })
   .superRefine((r, ctx) => {
+    if (r.color !== undefined) {
+      if (
+        [r.post_id, r.channel, r.plan, r.job, r.seq].some(
+          (x) => x !== undefined,
+        )
+      )
+        ctx.addIssue({
+          code: "custom",
+          message: "give color alone, not with a post, plan or job",
+        });
+      return;
+    }
     const inChannel =
       r.channel !== undefined || r.plan !== undefined || r.job !== undefined;
     if (r.post_id === undefined && !inChannel)
       ctx.addIssue({
         code: "custom",
         message:
-          "give post_id, or channel with plan (a plan version) or job (a job's number)",
+          "give post_id, color, or channel with plan (a plan version) or job (a job's number)",
       });
     if (r.post_id !== undefined && (inChannel || r.seq !== undefined))
       ctx.addIssue({

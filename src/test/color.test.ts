@@ -240,6 +240,7 @@ describe("the days", () => {
     await at("2026-12-22T20:15:01-05:00");
     const after = await read(b);
     expect(after.color).toEqual({
+      id: await idOf("#b7410e"),
       day: "2026-12-23",
       hex: "#b7410e",
       untrusted_name: "Late Rust",

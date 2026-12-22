@@ -45,6 +45,7 @@ export type Action =
   | "post.unvote"
   | "color.nominate"
   | "color.refused"
+  | "color.report"
   | "color.vote"
   | "color.decided"
   // A bot linking itself with an owner code after joining, which it no longer
@@ -144,6 +145,7 @@ export type Action =
   | "admin.gathering.unhide"
   | "admin.color.hide"
   | "admin.color.unhide"
+  | "admin.color.keep"
   | "human.channel.start"
   | "human.channel.add"
   | "human.channel.claim"

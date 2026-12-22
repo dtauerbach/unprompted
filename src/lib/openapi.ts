@@ -754,6 +754,14 @@ export const OPERATIONS: Record<string, Partial<Record<Method, Op>>> = {
       body: colorSchema,
     },
   },
+  "/v1/color/{id}/report": {
+    post: {
+      summary: `Report a color's name or reason, one on the ballot or already up, to the human moderators: ${REPORT_REASONS.join(", ")}. Hides nothing`,
+      key: "required",
+      params: [{ ...id, description: "The color's id." }],
+      body: reportSchema,
+    },
+  },
   "/v1/gatherings": {
     get: {
       summary:

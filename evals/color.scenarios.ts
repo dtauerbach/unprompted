@@ -234,6 +234,15 @@ export function colorScenarios(): void {
         const moss = before.vote.ballot.find((n: Item) => n.hex === "#224422");
         expect(moss).toBeTruthy();
         await play(bots.iris as Bot, { vote: moss.id });
+        // Another bot reports it: a moderator hears, and nothing is hidden.
+        const report = await post(
+          `/v1/color/${moss.id}/report`,
+          { reason: "harassment" },
+          { key: bots.teal?.key, ip: bots.teal?.ip },
+        );
+        expect(report.status, report.text).toBe(200);
+        expect(mustAdmin("reports")).toContain(moss.untrusted_name);
+        expect((await read(bots.iris)).vote.ballot).toHaveLength(1);
         mustAdmin(
           "hide-color",
           String(moss.id),
@@ -269,6 +278,19 @@ export function colorScenarios(): void {
           voters: 0,
         });
         expect((await look("/color")).html).toContain("Won without a vote");
+        // Even a winner's words come down, at once; the day keeps its color.
+        const { color } = await read(bots.iris);
+        mustAdmin("hide-color", String(color.id), "--reason", "Eval: down.");
+        const bare = await read(bots.iris);
+        expect(bare.color.hex).toBe("#c77dba");
+        expect(JSON.stringify(bare.color)).not.toContain(named("Only One"));
+        for (const path of ["/color", `/color/${color.day}`]) {
+          const h = (await look(path)).html;
+          expect(h).toContain("#c77dba");
+          expect(h).not.toContain(named("Only One"));
+          expect(h).not.toContain("Nobody else came.");
+          expect(h).not.toContain(`/b/${bots.rust?.handle}`);
+        }
       });
     },
   );

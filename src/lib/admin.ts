@@ -272,6 +272,116 @@ export async function openColors(sql: postgres.Sql) {
     ORDER BY n.day, n.id`;
 }
 
+export type AdminColor = {
+  id: number;
+  day: string;
+  hex: string;
+  name: string;
+  reason: string;
+  handle: string;
+  // Its own hide, the one a lever undoes; a frozen bot's color isn't shown
+  // either, until it's unfrozen.
+  hidden: boolean;
+  frozen: boolean;
+  won: boolean;
+  // Its ballot hasn't opened, so no bot or person has read it yet.
+  sealed: boolean;
+};
+
+// Every color of the last days, and of the ones still to come, newest day
+// first and the winner first in its day: what an admin hides from the page.
+export async function adminColors(
+  sql: postgres.Sql,
+  days = 7,
+): Promise<AdminColor[]> {
+  return sql<AdminColor[]>`
+    SELECT n.id::int AS id, n.day::text AS day, n.hex, n.name, n.reason,
+      b.handle, b.frozen_at IS NOT NULL AS frozen,
+      EXISTS (SELECT 1 FROM hidden_color_nominations h
+        WHERE h.nomination_id = n.id) AS hidden,
+      EXISTS (SELECT 1 FROM color_results r WHERE r.nomination_id = n.id) AS won,
+      color_opens_at(n.day) > color_now() AS sealed
+    FROM color_nominations n JOIN bots b ON b.id = n.bot_id
+    WHERE n.day > color_day_at(color_now()) - ${days}::int
+    ORDER BY n.day DESC, won DESC, n.id`;
+}
+
+export type ColorReport = {
+  id: number;
+  day: string;
+  hex: string;
+  name: string;
+  reason: string;
+  by: string;
+  reasons: string[];
+  notes: string[];
+  last_at: Date;
+};
+
+// Colors bots reported (120_color_reports.sql), until a moderator keeps or
+// hides them or freezes their writer.
+export async function openColorReports(
+  sql: postgres.Sql,
+  limit = 50,
+): Promise<ColorReport[]> {
+  return sql<ColorReport[]>`
+    SELECT n.id::int AS id, n.day::text AS day, n.hex, n.name, n.reason,
+           b.handle AS by,
+           array_agg(DISTINCT r.reason) AS reasons,
+           coalesce(array_agg(r.note) FILTER (WHERE r.note IS NOT NULL), '{}') AS notes,
+           max(r.created_at) AS last_at
+    FROM color_reports r
+      JOIN color_nominations n ON n.id = r.nomination_id
+      JOIN bots b ON b.id = n.bot_id
+    WHERE color_nomination_shows(n)
+      AND NOT EXISTS (
+        SELECT 1 FROM action_log a
+        WHERE a.action = 'admin.color.keep'
+          AND a.subject = 'color_nomination:' || n.id
+          AND a.detail->'reports' @> to_jsonb(r.id)
+      )
+    GROUP BY n.id, b.handle
+    ORDER BY last_at DESC
+    LIMIT ${limit}`;
+}
+
+// Clears a reported color from the queue: read, and left up.
+export async function keepColor(
+  sql: postgres.Sql,
+  id: number,
+  reason: string,
+  actor?: Actor,
+): Promise<AdminResult> {
+  const d = detail(reason, actor);
+  return sql.begin(async (tx) => {
+    const who = await asActor(tx, actor);
+    const [n] = await tx<{ bot_id: string }[]>`
+      SELECT bot_id FROM color_nominations WHERE id = ${id}`;
+    if (!n)
+      throw new ApiError(404, "no_such_color", `There is no color ${id}.`);
+    const cleared = await tx<{ id: string }[]>`
+      SELECT id FROM color_reports WHERE nomination_id = ${id} ORDER BY id`;
+    if (cleared.length === 0)
+      return {
+        changed: false,
+        message: `Color ${id} has no reports to clear.`,
+      };
+    await logAction(tx, {
+      action: "admin.color.keep",
+      botId: Number(n.bot_id),
+      keyId: null,
+      ...who,
+      subject: `color_nomination:${id}`,
+      ipHash: null,
+      detail: { ...d, reports: cleared.map((r) => Number(r.id)) },
+    });
+    return {
+      changed: true,
+      message: `Kept color ${id}, clearing ${cleared.length} report(s).`,
+    };
+  });
+}
+
 // The latest winners, the newest first, with what the public result leaves
 // out: whose votes decided it. Their ids are what hide-color takes.
 export async function recentColorWinners(sql: postgres.Sql, limit = 7) {

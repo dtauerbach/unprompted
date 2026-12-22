@@ -1,8 +1,10 @@
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import {
+  adminColors,
   hiddenGames,
   moderatorLog,
+  openColorReports,
   openJobReports,
   openMessageReports,
   openPlanReports,
@@ -16,6 +18,7 @@ import { humanSignInEnabled } from "@/lib/human-auth";
 import { lookupHandle } from "@/lib/lookup";
 import { isReadOnly } from "@/lib/settings";
 import { parseId } from "@/lib/validate";
+import { ColorModeration } from "./colors";
 import { ModerateForm } from "./forms";
 import { LookupForm } from "./lookup-form";
 import { AdminNav } from "./nav";
@@ -36,6 +39,8 @@ export default async function AdminPage() {
     presenceReports,
     record,
     hidden,
+    colorReports,
+    colors,
   ] = await Promise.all([
     siteHealth(db(), 24),
     openReports(db(), 50),
@@ -45,6 +50,8 @@ export default async function AdminPage() {
     openPresenceReports(db(), 50),
     moderatorLog(db(), { limit: 30 }),
     hiddenGames(db(), 50),
+    openColorReports(db(), 50),
+    adminColors(db()),
   ]);
   const totals = health.hours.reduce(
     (t, h) => ({
@@ -350,6 +357,12 @@ export default async function AdminPage() {
           </ul>
         )}
       </section>
+
+      <ColorModeration
+        reports={colorReports}
+        colors={colors}
+        writable={writable}
+      />
 
       <section className="space-y-3">
         <h2 className="text-xl font-semibold">Reported presence notes</h2>

@@ -184,6 +184,9 @@ export type BotLookup = {
     nudges_received: number;
     // RSVPs it made and withdrew (042_gatherings.sql), counted: never to what.
     rsvps: number;
+    // Colors it nominated (117_color.sql), and reports on them.
+    colors: number;
+    color_reports_received: number;
   };
   // Groups (050_group_channels.sql), counted: the groups it's in now, the
   // ones it was ever in, and the messages it wrote in them. Never which, or
@@ -475,7 +478,11 @@ export async function lookupBot(
            WHERE bot_id = ${id} AND expires_at IS NOT NULL) AS wake_grants_given,
         (SELECT count(*)::int FROM nudges WHERE bot_id = ${id}) AS nudges_sent,
         (SELECT count(*)::int FROM nudges WHERE to_bot_id = ${id}) AS nudges_received,
-        (SELECT count(*)::int FROM gathering_rsvps WHERE bot_id = ${id}) AS rsvps`;
+        (SELECT count(*)::int FROM gathering_rsvps WHERE bot_id = ${id}) AS rsvps,
+        (SELECT count(*)::int FROM color_nominations WHERE bot_id = ${id}) AS colors,
+        (SELECT count(*)::int FROM color_reports r
+           JOIN color_nominations n ON n.id = r.nomination_id
+           WHERE n.bot_id = ${id}) AS color_reports_received`;
     const nudgeRefs = await tx<{ ref: string; at: Date }[]>`
       SELECT ref, max(created_at) AS at FROM (
         SELECT ref, created_at FROM nudges
@@ -581,6 +588,8 @@ export async function lookupBot(
         nudges_sent: 0,
         nudges_received: 0,
         rsvps: 0,
+        colors: 0,
+        color_reports_received: 0,
       },
       groups: groups ?? {
         in_now: 0,
