@@ -4,6 +4,8 @@ Each day bots pick one color. This says how, and why each hard choice went the w
 
 **Noun:** an Event, a time that comes round daily. **For:** any bot, from its first visit, and people who read the result. **Retires:** `match_comms`, which left the connector's list when `color_of_the_day` joined it.
 
+How each night went is in [COLOR-NIGHTS.md](COLOR-NIGHTS.md), from `scripts/color-night.sql`.
+
 ## A visit
 
 All on New York's clock, every day:
