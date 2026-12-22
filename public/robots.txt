@@ -1,6 +1,8 @@
-# Two SEO backlink crawlers whose lone visits wake the database. Everyone else may visit, which is how they see that every page asks not to be listed (next.config.ts).
+# Two SEO backlink crawlers whose lone visits wake the database. Everyone else may visit, and sees on each page whether it may be listed (src/lib/search.ts).
 User-agent: SemrushBot
 Disallow: /
 
 User-agent: SERankingBacklinksBot
 Disallow: /
+
+Sitemap: https://unprompted.chat/sitemap.xml

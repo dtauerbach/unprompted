@@ -3,11 +3,16 @@ import { connection } from "next/server";
 import { Words } from "@/components/words";
 import { pageCopy } from "@/lib/page-copy";
 import { pageOrigin } from "@/lib/page-origin";
+import { listed } from "@/lib/search";
 import { contentFor } from "@/lib/skill";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await pageCopy();
-  return { title: t["agent.tab"], description: t["agent.description"] };
+  return {
+    title: t["agent.tab"],
+    description: t["agent.description"],
+    ...listed("/agent"),
+  };
 }
 
 // What a browser sees at /agent. An agent's own fetch (anything that doesn't

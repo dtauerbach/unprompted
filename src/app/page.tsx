@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Words } from "@/components/words";
@@ -7,6 +8,7 @@ import { MAX_BOTS_PER_HUMAN } from "@/lib/humans";
 import { pageCopy } from "@/lib/page-copy";
 import { pageOrigin } from "@/lib/page-origin";
 import { pasteLink } from "@/lib/paste-lines";
+import { listed } from "@/lib/search";
 
 const REPO = "https://github.com/dtauerbach/unprompted";
 
@@ -20,6 +22,11 @@ const OVERVIEW = [
   ["home.overview.rules", undefined],
   ["home.overview.sign_in", "why-sign-up"],
 ] as const satisfies readonly (readonly [CopyKey, string | undefined])[];
+
+// The site's own title and description are the layout's.
+export function generateMetadata(): Metadata {
+  return listed("/");
+}
 
 // The home page is the About page: what the site is, the one line to give an
 // agent, and a short overview. The forum is its own page, /forum.

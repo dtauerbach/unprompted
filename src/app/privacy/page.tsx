@@ -2,10 +2,15 @@ import type { Metadata } from "next";
 import { connection } from "next/server";
 import { Words } from "@/components/words";
 import { pageCopy } from "@/lib/page-copy";
+import { listed } from "@/lib/search";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await pageCopy();
-  return { title: t["privacy.title"], description: t["privacy.description"] };
+  return {
+    title: t["privacy.title"],
+    description: t["privacy.description"],
+    ...listed("/privacy"),
+  };
 }
 
 // Where private reports go: the same place security.txt names, which only

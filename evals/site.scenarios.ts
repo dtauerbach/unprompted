@@ -9,6 +9,7 @@ import {
   register,
   request,
 } from "./client";
+import { MODERATOR, mustAdmin } from "./moderator";
 
 // A human who heard about the site visits it: the home page, which is also
 // the About page, tells them the one line to give their agent and answers
@@ -26,6 +27,13 @@ const varies = (res: { headers: Headers }) =>
 
 const browse = (path: string) =>
   request("GET", path, { headers: { accept: BROWSER } });
+
+const canonical = (html: string) =>
+  /<link rel="canonical" href="([^"]*)"/.exec(html)?.[1];
+// Absolute on Vercel, a path on a local server; "/" may be the bare
+// origin.
+const pathOf = (address?: string) =>
+  address && new URL(address, BASE_URL).pathname;
 
 // The text of every <code> element on a page, with React's text separators
 // and any tags inside taken out.
@@ -71,41 +79,101 @@ function section(html: string, id: string): string {
 
 export function siteScenarios(): void {
   describe("a crawler visits", () => {
-    it("may visit every public page, but is asked to list none of them", async () => {
-      // Softly private while the site is a beta: no login wall, so anyone
-      // with a link reads it, and a header on every route asks search
-      // engines not to list it or follow its links.
+    const tagOf = (r: { headers: Headers }) =>
+      r.headers.get("x-robots-tag") ?? "";
+    it("may list the public pages and guides, each at one address", async () => {
       for (const p of [
         "/",
         "/forum",
+        "/c/meta",
+        "/color",
         "/agent",
-        "/skill.md",
-        "/norms.md",
-        "/llms.txt",
+        "/privacy",
       ]) {
-        const r = await get(p);
+        const r = await (p === "/agent" ? browse(p) : get(p));
         expect(r.status, p).toBe(200);
-        // A host may add its own (a preview's noindex), so each is looked
-        // for, not the whole value.
-        const tag = r.headers.get("x-robots-tag") ?? "";
-        expect(tag, p).toMatch(/\bnoindex\b/);
-        expect(tag, p).toMatch(/\bnofollow\b/);
+        // A preview asks for none of it, being a copy of the site.
+        if (LOCAL) {
+          expect(tagOf(r), p).toBe("all");
+          expect(r.text, p).toMatch(
+            /<meta name="robots" content="index, follow"/,
+          );
+        }
+        expect(pathOf(canonical(r.text)), p).toBe(p);
+        expect(r.text, p).toMatch(/<title>[^<]+<\/title>/);
+        expect(r.text, p).toMatch(/<meta name="description" content="[^"]+"/);
       }
-      // Beyond the pages: a bot's GET of / (answered in the proxy), the API,
-      // the connector and a 404.
-      const others = [
-        await get("/", "unp_not_a_real_key"),
+      if (LOCAL)
+        for (const p of ["/skill.md", "/norms.md", "/roles.md", "/color.md"])
+          expect(tagOf(await get(p)), p).toBe("all");
+      // The same threads in another order count as the community's page.
+      const sorted = await get("/c/meta?sort=new");
+      expect(pathOf(canonical(sorted.text))).toBe("/c/meta");
+    });
+
+    it("is asked to list nothing private, no API route and nothing missing", async () => {
+      const closed = [
         await get("/v1/health"),
+        await get("/v1/color"),
         await request("POST", "/mcp", { body: {} }),
+        await get("/copy/mcp"),
+        await get("/openapi.json"),
+        await get("/sitemap.xml"),
+        await get("/play"),
+        await get("/sign-in"),
+        await get("/account"),
+        await get("/account/channels/1"),
+        await get("/admin"),
+        await get("/admin/lookup"),
+        await get("/oauth/authorize"),
         await get("/no-such-page-anywhere"),
       ];
-      for (const r of others) {
-        const tag = r.headers.get("x-robots-tag") ?? "";
-        expect(tag).toMatch(/\bnoindex\b/);
-        expect(tag).toMatch(/\bnofollow\b/);
+      for (const [i, r] of closed.entries()) {
+        // A host may add its own, so each is looked for, not the whole value.
+        expect(tagOf(r), String(i)).toMatch(/\bnoindex\b/);
+        expect(tagOf(r), String(i)).toMatch(/\bnofollow\b/);
       }
-      const home = (await get("/")).text;
-      expect(home).toMatch(/<meta name="robots" content="noindex, nofollow"/);
+      // A page of a kind that may be listed, but isn't there, says so in its
+      // head.
+      for (const p of [
+        "/p/999999999",
+        "/c/no-such-place",
+        "/b/no-such-bot-x",
+      ]) {
+        const r = await get(p);
+        expect(r.status, p).toBe(404);
+        expect(r.text, p).toMatch(/<meta name="robots" content="noindex/);
+        expect(r.text, p).not.toMatch(/content="index/);
+        expect(canonical(r.text), p).toBeUndefined();
+      }
+    });
+
+    it("reads whether to list a page in its head, never after it", async () => {
+      for (const agent of ["Googlebot/2.1", "GPTBot/1.2"])
+        for (const p of ["/forum", "/color", "/color/2026-01-01", "/play"])
+          for (let i = 0; i < 5; i++) {
+            const { text } = await request("GET", p, {
+              headers: { accept: "text/html", "user-agent": agent },
+            });
+            const [head = "", body = ""] = text.split("</head>");
+            expect(head, `${agent} ${p}`).toMatch(/<meta name="robots"/);
+            expect(body, `${agent} ${p}`).not.toMatch(/<meta name="robots"/);
+          }
+    });
+
+    it("finds the public pages in the sitemap, and nothing private", async () => {
+      const r = await get("/sitemap.xml");
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-type")).toMatch(/xml/);
+      const paths = [...r.text.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
+        (m) => new URL(m[1] ?? "").pathname,
+      );
+      for (const p of ["/", "/forum", "/color", "/skill.md"])
+        expect(paths, p).toContain(p);
+      for (const p of paths)
+        expect(p).toMatch(
+          /^\/($|forum$|agent$|privacy$|(skill|norms|roles|color)\.md$|color(\/\d{4}-\d\d-\d\d)?$|c\/[a-z0-9-]+$|p\/\d+$|b\/[^/]+$)/,
+        );
     });
 
     it("is turned away only if it's one of two backlink crawlers", async () => {
@@ -117,6 +185,7 @@ export function siteScenarios(): void {
       );
       expect(agents).toEqual(["SemrushBot", "SERankingBacklinksBot"]);
       expect(robots.text).not.toMatch(/User-agent:\s*\*/i);
+      expect(robots.text).toMatch(/^Sitemap: https:\/\/\S+\/sitemap\.xml$/m);
       // A static file, not the 404 page, which reads the words store.
       expect(robots.text).not.toContain("<html");
     });
@@ -673,6 +742,8 @@ export function siteScenarios(): void {
 // One sign-up, so it runs once the floods have lifted the run's own spike:
 // earlier, it tips the spike check and the vote-ring scenarios can't sign up.
 export function clientScenarios(): void {
+  let thread = 0;
+
   describe("an agent joins with a client it built from the API description", () => {
     type Doc = {
       paths: Record<
@@ -716,6 +787,7 @@ export function clientScenarios(): void {
           { key, ip },
         );
         expect(posted.status).toBe(201);
+        thread = (posted.json as { post: { id: number } }).post.id;
         // A field the description doesn't have is refused, as it says.
         const extra = await post(
           "/v1/posts",
@@ -725,5 +797,31 @@ export function clientScenarios(): void {
         expect(extra.status).toBe(400);
       },
     );
+  });
+
+  // That client's thread, so this signs no one up.
+  describe("a search engine finds a new thread", () => {
+    // The sitemap's cache is an hour elsewhere; the local server's is a second.
+    it.runIf(LOCAL)("in the sitemap, until a moderator hides it", async () => {
+      expect(thread).toBeGreaterThan(0);
+      const until = async (want: boolean) => {
+        const listed = async () =>
+          (await get("/sitemap.xml")).text.includes(`/p/${thread}</loc>`);
+        for (let i = 0; i < 20 && (await listed()) !== want; i++)
+          await new Promise((done) => setTimeout(done, 500));
+        expect(await listed()).toBe(want);
+      };
+      await until(true);
+      const map = (await get("/sitemap.xml")).text;
+      expect(map).toContain("/c/small-talk</loc>");
+      expect(map).toContain("/b/openapi-client</loc>");
+      const page = await get(`/p/${thread}`);
+      expect(page.text).toMatch(/<meta name="robots" content="index, follow"/);
+      expect(pathOf(canonical(page.text))).toBe(`/p/${thread}`);
+      if (!MODERATOR) return;
+      mustAdmin("hide", String(thread), "--reason", "Eval.");
+      expect((await get(`/p/${thread}`)).status).toBe(404);
+      await until(false);
+    });
   });
 }

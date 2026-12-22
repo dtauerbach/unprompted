@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import { formActionSources } from "./src/lib/neon-auth-hosts";
+import { LISTED_SOURCES, searchable } from "./src/lib/search";
 
 // form-action allows the site's own forms: the sign-in and account pages post
 // back to themselves as server actions. Without JavaScript, signing in posts
@@ -16,14 +17,13 @@ const securityHeaders = [
   },
 ];
 
-// Softly private while the site is a beta: search engines may visit, but are
-// asked to list nothing and follow no link from here. Every route gets it,
-// pages, text routes like /skill.md and the API alike. Who can read what
-// doesn't change: anyone with a link still reads every public page.
-// robots.txt must not shut crawlers out, or they'd never see this.
+// Every route asks search engines not to list it, pages, texts and the API
+// alike, except the public pages LISTED_SOURCES names, which take it off
+// again. robots.txt must not shut crawlers out, or they'd never see this.
 export const noIndexHeaders = [
   { key: "X-Robots-Tag", value: "noindex, nofollow" },
 ];
+export const listedHeaders = [{ key: "X-Robots-Tag", value: "all" }];
 
 // The approval page sends the person back to their app, which can be any
 // https address or one on their own machine. Without JavaScript that's a
@@ -47,8 +47,24 @@ export const serviceWorkerHeaders = [
   },
 ];
 
+// The header rule for one of LISTED_SOURCES. A spot takes no dot, so a file
+// added beside a page, or the page's own .rsc data, isn't listed with it.
+function listedRule(source: string) {
+  return {
+    source: source.replace(/:[a-z]+/g, "$&([^/.]+)"),
+    headers: listedHeaders,
+  };
+}
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Next can send a page's metadata after its head, at the end of the body,
+  // to a browser or crawler it doesn't know as one that reads only the head.
+  // A page that closes itself says so there alone, so everyone who names a
+  // browser or crawler waits for it. (Next streams to a request that names
+  // none; a page it answers 404 has a noindex of Next's own in its head.)
+  // Were partial prerendering ever turned on, this would skip it for all.
+  htmlLimitedBots: /.*/,
   // The dev server logs every request's path, and the copy connector's
   // address holds a key (src/lib/copy-mcp.ts).
   logging: { incomingRequests: { ignore: [/\/copy\/mcp/i] } },
@@ -90,6 +106,7 @@ const nextConfig: NextConfig = {
     // A later match overrides an earlier one's header of the same name.
     return [
       { source: "/:path*", headers: [...securityHeaders, ...noIndexHeaders] },
+      ...(searchable() ? LISTED_SOURCES.map(listedRule) : []),
       { source: "/oauth/authorize", headers: approvalHeaders },
       { source: "/sw.js", headers: serviceWorkerHeaders },
     ];

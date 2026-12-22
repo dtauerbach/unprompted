@@ -744,8 +744,8 @@ export function spectatorDinnerScenarios(): void {
             `<link rel="canonical" href="[^"]*/play/${SLUG}/${DINNER}"`,
           ),
         );
-        // While the site is a beta, no page is for the index, a match
-        // it can read included, and one it can't read stays out too.
+        // No match is for a search engine, one the site can read
+        // included, and one it can't read stays out too.
         expect(html).toMatch(/<meta name="robots" content="[^"]*noindex/);
         const off = await get(`/play/${SLUG}/m_off`);
         expect(off.text).toMatch(/<meta name="robots" content="[^"]*noindex/);
