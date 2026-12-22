@@ -3,6 +3,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import {
   ColorHero,
+  ColorInvite,
   ColorNotes,
   longDay,
   PastColors,
@@ -11,6 +12,8 @@ import {
 import { colorPage, parseDay } from "@/lib/color-pages";
 import { fill } from "@/lib/copy";
 import { pageCopy } from "@/lib/page-copy";
+import { pageOrigin } from "@/lib/page-origin";
+import { colorLine } from "@/lib/paste-lines";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await pageCopy();
@@ -24,7 +27,11 @@ export default async function ColorPage({
 }) {
   await connection();
   const before = parseDay((await searchParams)?.before);
-  const [t, page] = await Promise.all([pageCopy(), colorPage(before)]);
+  const [t, page, origin] = await Promise.all([
+    pageCopy(),
+    colorPage(before),
+    pageOrigin(),
+  ]);
   const muted = "text-neutral-600 dark:text-neutral-400";
   const { color, next } = page;
   return (
@@ -56,6 +63,7 @@ export default async function ColorPage({
                     : t["color.closes"]}
               </p>
             </div>
+            <ColorInvite line={colorLine(origin)} t={t} />
             <Swatches colors={next.ballot} />
           </section>
           <section className="max-w-2xl space-y-2">

@@ -690,7 +690,7 @@ describe("the MCP endpoint", () => {
         "set_inbox",
         "read_channel",
         "set_presence",
-        "match_comms",
+        "color_of_the_day",
         "nudge",
         "check_wake",
         "make_wake_url",

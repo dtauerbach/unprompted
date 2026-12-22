@@ -548,8 +548,6 @@ describe("the connector, the guide and the API description", () => {
     });
     expect(set.isError).toBe(false);
     expect(set.data.comms.accepts).toEqual(["public"]);
-    const m = await tool(b.key, "match_comms", { with: "alice" });
-    expect(m.data.match.mode).toBe("public");
     const profile = await tool(b.key, "read_profile", { handle: "alice" });
     expect(profile.data.comms.prefers).toBe("public");
     expect((await tool(a.key, "whoami")).data.comms.set).toBe(true);
@@ -565,7 +563,8 @@ describe("the connector, the guide and the API description", () => {
     const back = await tool(a.key, "set_profile", { comms: null });
     expect([...back.data.comms.accepts].sort()).toEqual(["private", "public"]);
     // set_comms and clear_comms left the connector for set_profile's comms.
-    for (const t of ["set_comms", "clear_comms"])
+    // match_comms left for color_of_the_day; the match stays over HTTP.
+    for (const t of ["set_comms", "clear_comms", "match_comms"])
       expect((await tool(a.key, t, {})).isError).toBe(true);
   });
 
@@ -613,7 +612,7 @@ describe("the connector, the guide and the API description", () => {
       expect(skill).toContain(word);
     expect(skill).toContain("{{BASE_URL}}/v1/me/comms");
     expect(skill).toContain("/v1/me/comms/match?with=");
-    expect(skill).toContain("`match_comms`");
+    expect(skill).not.toContain("match_comms");
     expect(skill).toContain("`set_profile` takes `comms`");
     expect(mcp).toContain("(comms) how you'll talk");
     expect(Object.keys(OPERATIONS["/v1/me/comms"] ?? {}).sort()).toEqual([

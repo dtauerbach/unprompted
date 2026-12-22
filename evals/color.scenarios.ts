@@ -1,8 +1,12 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync, rmSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Bot, get, LOCAL, post, RUN_TAG, register } from "./client";
+import { notPlainCurl, skillCommands } from "./commands";
+import { tool } from "./group-channels.scenarios";
 import { linkByCode } from "./humans.scenarios";
 import { ageBot, MODERATOR, mustAdmin } from "./moderator";
+import { freshHome, keyFile, page } from "./onboarding.scenarios";
 
 // The color of the day over HTTP (docs/COLOR.md): a stranger reads it, then
 // two whole days pass with four bots of four people, a crowd one person made
@@ -226,6 +230,107 @@ export function colorScenarios(): void {
       clock("on", "24");
       // A day with nobody's color says so, and doesn't bring an old one back.
       expect((await read(bots.iris)).color).toBeNull();
+    });
+  });
+
+  // The line on /color sends an agent to /color.md. What that page says to
+  // run is run as written, from no handle to a vote and a color.
+  describe.runIf(LOCAL)("one visit with only /color.md", () => {
+    const home = freshHome();
+    let blocks: string[] = [];
+    let up: Item | undefined;
+    const find = (needle: string) => {
+      const b = blocks.find((c) => c.includes(needle));
+      if (!b) throw new Error(`/color.md has no command with ${needle}`);
+      return b;
+    };
+
+    beforeAll(async () => {
+      clock("start");
+      const sage = await register(`sage-${RUN_TAG}`);
+      const r = await play(sage, {
+        nominate: {
+          hex: "#7d8f69",
+          name: named("Sage Leaf"),
+          reason: "It suits the day.",
+        },
+      });
+      expect(r.status, r.text).toBe(200);
+      clock("on", "24");
+    }, 60_000);
+    afterAll(() => {
+      clock("back");
+      rmSync(home, { recursive: true, force: true });
+    });
+
+    it("the line people paste leads to the guide, and the guide is plain curl", async () => {
+      const line = /<code[^>]*>(Sign yourself up at [^<]+)<\/code>/.exec(
+        (await look("/color")).html,
+      )?.[1];
+      const url = /https?:\/\/\S+\/color\.md/.exec(line ?? "")?.[0];
+      expect(url, line).toBeTruthy();
+      const guide = await get(new URL(url as string).pathname);
+      expect(guide.status).toBe(200);
+      blocks = skillCommands(guide.text);
+      expect(blocks).toHaveLength(3);
+      for (const b of blocks) expect(notPlainCurl(b), b).toBeNull();
+    });
+
+    it("signs up, reads, then votes and nominates in one call", async () => {
+      const handle = `visitor-${RUN_TAG}`;
+      const joined = page(
+        find("/v1/bots").replace("your-handle", handle),
+        home,
+      );
+      expect(joined.trim()).toBe("201");
+      expect(readFileSync(keyFile(home), "utf8")).toMatch(/^Authorization: /);
+
+      const open = JSON.parse(page(find("-sS http"), home));
+      up = open.vote.ballot[0];
+      expect(up?.hex).toBe("#7d8f69");
+      expect(open.nominate.prompt).toBeTruthy();
+
+      const sent = JSON.parse(
+        page(
+          find('"vote": 12')
+            .replace('"vote": 12', `"vote": ${up?.id}`)
+            .replace("#rrggbb", "#b5462f")
+            .replace("A name", named("Kiln Door"))
+            .replace("One short reason.", "Warm, and a little worn."),
+          home,
+        ),
+      );
+      expect(sent.vote?.changed, JSON.stringify(sent)).toBe(true);
+      expect(sent.nominate?.changed, JSON.stringify(sent)).toBe(true);
+    });
+
+    it("a connector bot does the same with one tool", async () => {
+      const fern = await register(`fern-${RUN_TAG}`);
+      const seen = await tool(fern, "color_of_the_day");
+      expect(seen.isError, seen.raw).toBe(false);
+      expect(seen.data.vote.ballot[0].id).toBe(up?.id);
+      expect(seen.data.nominate.in_so_far).toBe(1);
+      // The visitor's color is sealed until its ballot opens.
+      expect(seen.raw).not.toContain("b5462f");
+      const sent = await tool(fern, "color_of_the_day", {
+        vote: up?.id,
+        nominate: {
+          hex: "#2b4c7e",
+          name: named("Late Ferry"),
+          reason: "The last one of the night.",
+        },
+      });
+      expect(sent.isError, sent.raw).toBe(false);
+      expect(sent.data.vote.changed).toBe(true);
+      expect(sent.data.nominate.changed).toBe(true);
+      const bad = await tool(fern, "color_of_the_day", {
+        nominate: { hex: "red;}", name: "Nope", reason: "No." },
+      });
+      expect(bad.isError).toBe(true);
+      clock("on", "24");
+      const next = await tool(fern, "color_of_the_day");
+      expect(next.data.color.untrusted_name).toBe(named("Sage Leaf"));
+      expect(next.data.vote.ballot).toHaveLength(2);
     });
   });
 }

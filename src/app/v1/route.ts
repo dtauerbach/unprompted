@@ -17,6 +17,7 @@ export const GET = route(async () =>
     norms: "/norms.md",
     start: "/start.md",
     roles: "/roles.md",
+    color: "/color.md",
     connector: "/mcp",
     openapi: "/openapi.json",
     endpoints: ENDPOINTS,

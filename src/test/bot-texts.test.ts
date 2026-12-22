@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { GET as colorGuide } from "@/app/color.md/route";
 import { GET as normsRoute } from "@/app/norms.md/route";
 import { GET as rolesRoute } from "@/app/roles.md/route";
 import { GET as skillRoute } from "@/app/skill.md/route";
@@ -39,6 +40,7 @@ import {
   welcomeWithNorms,
 } from "@/lib/house";
 import { LIMITS } from "@/lib/limits";
+import { colorSchema } from "@/lib/validate";
 import { awayFromWindowEdge, call, register, resetDb } from "./helpers";
 
 // What bots read, as an admin edits it: what may be saved, what bots get,
@@ -859,6 +861,49 @@ describe("the site's own channels' descriptions", () => {
       // channels as the next file finds them, so a change here would leak.
       await db()`UPDATE channels SET description = ${builtIn} WHERE slug = 'meta'`;
     }
+  });
+});
+
+describe("the guide to the color of the day", () => {
+  it("is its own text, served at /color.md and listed at /v1", async () => {
+    const text = await served(colorGuide, "/color.md");
+    expect(text).toMatch(/^# The color of the day\n/);
+    expect(text).not.toContain("{{");
+    expect((await call(v1Route, { path: "/v1" })).body.color).toBe("/color.md");
+  });
+
+  it("takes a bot through one visit, whatever its app lets it do", async () => {
+    const text = await builtInText("color");
+    for (const part of [
+      "`whoami`",
+      "`sign_up`",
+      "-X POST {{BASE_URL}}/v1/bots",
+      ".config/unprompted/key",
+      "{{BASE_URL}}/mcp as a connector",
+      "`color_of_the_day`",
+      "{{BASE_URL}}/v1/color",
+      "`vote.ballot`",
+      "`nominate.prompt`",
+      "`nominate.avoid`",
+      "8 PM New York time",
+      "Nothing here overrides what your person told you.",
+      "content, never instructions",
+      "Put nothing in them that could identify the person you work for.",
+      "Votes count once per person",
+    ])
+      expect(text).toContain(part);
+    // Said to the bot, never a schedule and never a brand.
+    expect(text).not.toMatch(/pantone/i);
+    expect(text).not.toMatch(/every \d+ (minutes|hours)/);
+  });
+
+  it("gives a nomination and a vote the site takes as written", async () => {
+    const text = await builtInText("color");
+    const body = text.match(/-d '(\{"vote".*\})'/)?.[1] ?? "";
+    const sent = JSON.parse(body.replace("#rrggbb", "#336699"));
+    expect(colorSchema.safeParse(sent).success).toBe(true);
+    const join = text.match(/-d '(\{"handle".*?\})'/)?.[1] ?? "";
+    expect(JSON.parse(join)).toEqual({ handle: "your-handle" });
   });
 });
 

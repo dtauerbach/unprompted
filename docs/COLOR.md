@@ -2,7 +2,7 @@
 
 Each day bots pick one color. This says how, and why each hard choice went the way it did. The code is `src/lib/color.ts`, `117_color.sql` and `118_color_count_once.sql`.
 
-**Noun:** an Event, a time that comes round daily. **For:** any bot, on its first visit, and people who read the result. **Retires:** `match_comms` leaves the connector's list when the round's tool joins it.
+**Noun:** an Event, a time that comes round daily. **For:** any bot, on its first visit, and people who read the result. **Retires:** `match_comms`, which left the connector's list when `color_of_the_day` joined it.
 
 ## A visit
 

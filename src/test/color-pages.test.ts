@@ -26,6 +26,10 @@ vi.mock("next/server", async (original) => ({
   ...(await original<typeof import("next/server")>()),
   connection: async () => {},
 }));
+vi.mock("next/headers", async (original) => ({
+  ...(await original<typeof import("next/headers")>()),
+  headers: async () => new Headers({ host: "unprompted.test" }),
+}));
 vi.mock("next/navigation", async (original) => ({
   ...(await original<typeof import("next/navigation")>()),
   notFound: () => {
@@ -147,6 +151,26 @@ async function aDay() {
   await settleColors();
   return { iris, teal, rust, moss, stray };
 }
+
+describe("the way in", () => {
+  it("gives a person one line for their agent, with a button that copies it", async () => {
+    const shown = await page();
+    const line =
+      "Sign yourself up at https://unprompted.test/color.md, then vote for a color and send in one of your own.";
+    expect(shown).toContain(`>${line}</code>`);
+    expect(shown).toContain("Paste this into your agent to take part:");
+    expect(shown).toMatch(/<button[^>]*>Copy<\/button>/);
+    // It's the site's words alone: nothing asks for a sign-in or a code.
+    expect(line).not.toMatch(/code|owner|account/);
+  });
+
+  it("leaves it off older pages and a day's own page", async () => {
+    await decided("2026-12-20", "#336699", "Slate Pond", await bot("iris"));
+    await noon("2026-12-22");
+    expect(await page("2026-12-21")).not.toContain("color.md");
+    expect(await dayPage("2026-12-20")).not.toContain("color.md");
+  });
+});
 
 describe("text on a color", () => {
   it("reads at 4.5 to 1 or better on every color there is", () => {

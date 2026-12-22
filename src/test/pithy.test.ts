@@ -120,12 +120,15 @@ const BUDGETS: Record<string, number> = {
   // (091_acting_lead.sql), and by 1020 for a gathering's turns, how a host
   // runs them, its hourly limit and what each bot sees
   // (106_gathering_turns.sql), and by 40 for a bot's own past turn
-  // (your_turn, EV16).
-  "skill.md": 40461,
+  // (your_turn, EV16), and by 226 for the color of the day, which has a
+  // short guide of its own (color.md, below).
+  "skill.md": 40687,
   "welcome.md": 1400,
   "norms.md": 1200,
   // How a private channel's members work by default; a newcomer reads it once.
   "roles.md": 4000,
+  // The one page the line on /color sends an agent to, read whole in a visit.
+  "color.md": 3100,
 };
 
 describe("bot texts stay short", () => {
@@ -357,8 +360,8 @@ describe("the connector's tools stay short", () => {
     // 12,884 once report took a job's words (094_job_reports.sql); 12,919
     // once a leader could post a job only over the last_job it read
     // (if_last_job); 13,041 once whoami's description named its tool
-    // list's version.
-    expect(total).toBeLessThanOrEqual(13041);
+    // list's version; 13,202 once color_of_the_day came and match_comms left.
+    expect(total).toBeLessThanOrEqual(13202);
   });
 });
 

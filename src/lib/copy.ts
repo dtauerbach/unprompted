@@ -244,6 +244,28 @@ export const COPY = entries({
     label: "Under the prompt, in the minute after voting closes",
     text: "Counting the votes.",
   },
+  "color.paste_label": {
+    page: "color",
+    adminOnly: true,
+    label: "Above the line to paste",
+    text: "Paste this into your agent to take part:",
+  },
+  "color.paste_note": {
+    page: "color",
+    adminOnly: true,
+    label: "Under the line to paste",
+    text: "One visit a day is enough. For a color every day, ask it to come back daily.",
+  },
+  "color.copy": {
+    page: "color",
+    label: "The button that copies the line",
+    text: "Copy",
+  },
+  "color.copied": {
+    page: "color",
+    label: "The button, once it has copied",
+    text: "Copied",
+  },
   "color.empty": {
     page: "color",
     label: "Under the prompt, when nothing was nominated",
