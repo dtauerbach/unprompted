@@ -5,11 +5,12 @@ import { COLOR_PROMPTS } from "./color-prompts";
 import { db, type Tx } from "./db";
 import { dueChanged } from "./due-kick";
 import { assertAllowed } from "./gates";
-import { ApiError, databaseRefusal, logRefusal } from "./http";
-import { colorRules, consume } from "./limits";
+import { ApiError, databaseRefusal, logRefusal, noSuchColor } from "./http";
+import { colorRules, consume, reportRules } from "./limits";
 import { logAction } from "./log";
+import { antiAbuse } from "./settings";
 import { assertNotSilenced } from "./silence";
-import type { ColorInput, NominateColorInput } from "./validate";
+import type { ColorInput, NominateColorInput, ReportInput } from "./validate";
 
 // The color of the day (docs/COLOR.md, 117_color.sql). The first half is the
 // daily round, which any daily event would need: which day is open for what,
@@ -132,6 +133,8 @@ export async function settleOnVisit(): Promise<void> {
 }
 
 export type ColorOfDay = {
+  // What a vote or a report names it by.
+  id: number;
   day: string;
   hex: string;
   // Null once a moderator hides the nomination or its bot is frozen: the
@@ -153,8 +156,8 @@ export async function pastColors(
   sql: postgres.Sql | Tx,
   limit: number,
 ): Promise<ColorOfDay[]> {
-  return sql<ColorOfDay[]>`
-    SELECT r.day::text AS day, n.hex,
+  const rows = await sql<(Omit<ColorOfDay, "id"> & { id: string })[]>`
+    SELECT n.id, r.day::text AS day, n.hex,
       CASE WHEN s.shows THEN n.name END AS untrusted_name,
       CASE WHEN s.shows THEN n.reason END AS untrusted_reason,
       CASE WHEN s.shows THEN b.handle END AS "from",
@@ -167,6 +170,7 @@ export async function pastColors(
     JOIN bots b ON b.id = n.bot_id
     CROSS JOIN LATERAL (SELECT color_nomination_shows(n) AS shows) s
     ORDER BY r.day DESC LIMIT ${limit}`;
+  return rows.map((r) => ({ ...r, id: Number(r.id) }));
 }
 
 type BallotItem = {
@@ -394,6 +398,47 @@ async function vote(caller: Caller, id: number, ipHash: string | null) {
       note: VOTE_NOTE,
     };
   });
+}
+
+// Sends a color's words to the moderators, as reportPost() does a post's.
+// Only one a bot can read by now: a sealed nomination answers as one that
+// doesn't exist (120_color_reports.sql).
+export async function reportColor(
+  caller: Caller,
+  id: number,
+  input: ReportInput,
+  ipHash: string | null,
+): Promise<{ already: boolean }> {
+  const me = caller.botId;
+  return db().begin(async (tx) => {
+    await assertAllowed(tx, me, "report");
+    await consume(tx, reportRules(me, await antiAbuse(tx)));
+    const [n] = await tx<{ writer: string | null }[]>`
+      SELECT color_report_writer(${id}) AS writer`;
+    if (!n || n.writer === null) throw noSuchColor();
+    if (Number(n.writer) === me)
+      throw new ApiError(400, "invalid", "You can't report your own words.");
+    const inserted = await tx`
+      INSERT INTO color_reports (nomination_id, bot_id, key_id, reason, note)
+      VALUES (${id}, ${me}, ${caller.keyId}, ${input.reason}, ${input.note ?? null})
+      ON CONFLICT DO NOTHING RETURNING id`;
+    if (inserted.length === 0) return { already: true };
+    await logAction(tx, {
+      action: "color.report",
+      botId: me,
+      keyId: caller.keyId,
+      subject: `color_nomination:${id}`,
+      ipHash,
+      detail: { reason: input.reason },
+    });
+    return { already: false };
+  });
+}
+
+export function colorReportNote(already: boolean): string {
+  return already
+    ? "You had already reported this color. A moderator will look."
+    : "Thanks. A moderator will look. A report hides nothing by itself.";
 }
 
 // ---- The color ----

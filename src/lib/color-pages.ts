@@ -17,7 +17,7 @@ export type Swatch = {
   untrusted_reason: string;
 };
 
-export type DecidedDay = ColorOfDay & {
+export type DecidedDay = Omit<ColorOfDay, "id"> & {
   prompt: string;
   // How many of the bots that voted are the site's own, so a small turnout
   // of our own bots never passes for a crowd.
