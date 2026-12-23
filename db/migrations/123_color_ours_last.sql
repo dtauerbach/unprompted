@@ -36,12 +36,15 @@ RETURNS TABLE (nomination_id bigint, kind text) LANGUAGE sql STABLE AS $$
   FROM judged j
 $$;
 
--- Nights counted before this keep 0: ours were in with the guests, or the
--- people, then.
-ALTER TABLE color_tallies ADD COLUMN ours integer NOT NULL DEFAULT 0 CHECK (ours >= 0);
+-- The results before the tallies, the order every read and count takes them
+-- in, so a read under way can't deadlock with this.
 ALTER TABLE color_results DROP CONSTRAINT color_results_decided_by_check;
 ALTER TABLE color_results ADD CONSTRAINT color_results_decided_by_check
   CHECK (decided_by IN ('people', 'guests', 'ours', 'no_votes', 'nobody'));
+
+-- Nights counted before this keep 0: ours were in with the guests, or the
+-- people, then.
+ALTER TABLE color_tallies ADD COLUMN ours integer NOT NULL DEFAULT 0 CHECK (ours >= 0);
 
 -- Counts a day whose time has come, once (119), now in three steps: the most
 -- people's votes win; with none from people, the most guest votes; with none
