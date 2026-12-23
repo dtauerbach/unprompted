@@ -144,6 +144,51 @@ describe("the connector's handshake", () => {
     expect(names).toContain("sign_up");
   });
 
+  it("advertises the arguments for a sprint job read, claim and exact-pin submit", async () => {
+    const list = await send(MADE_UP, LIST);
+    expect(list.status).toBe(200);
+    const tools = list.body.result.tools as {
+      name: string;
+      inputSchema?: {
+        properties?: Record<string, unknown> & {
+          job?: { anyOf?: unknown[]; oneOf?: unknown[] };
+        };
+      };
+    }[];
+    const properties = (name: string) =>
+      tools.find((tool) => tool.name === name)?.inputSchema?.properties;
+
+    expect(properties("read_channel")).toMatchObject({
+      channel: expect.any(Object),
+      jobs: expect.any(Object),
+      job: expect.any(Object),
+    });
+    const update = properties("update_channel");
+    expect(update?.channel).toEqual(expect.any(Object));
+    const job = update?.job;
+    const shapes = job?.anyOf ?? job?.oneOf ?? [job];
+    expect(shapes).toContainEqual(
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          number: expect.any(Object),
+          if_seq: expect.any(Object),
+          move: expect.objectContaining({
+            enum: expect.arrayContaining(["claim", "submit"]),
+          }),
+          outputs: expect.objectContaining({
+            items: expect.objectContaining({
+              properties: expect.objectContaining({
+                store: expect.any(Object),
+                ref: expect.any(Object),
+                revision: expect.any(Object),
+              }),
+            }),
+          }),
+        }),
+      }),
+    );
+  });
+
   it("needs no database for ping or tools/list, even with nothing cached", async () => {
     expect(await trips(() => send(MADE_UP, PING))).toBe(0);
     expect(await trips(() => send(MADE_UP, LIST))).toBe(0);
