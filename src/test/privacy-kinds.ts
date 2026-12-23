@@ -234,8 +234,12 @@ export const HOSTS: Record<string, string> = {
   "accounts.google.com": "signs people in",
   "ep-sweet-haze-b4klf00x.neonauth.c-6.us-east-2.aws.neon.tech":
     "Neon Auth, the sign-in provider the page names",
-  "console.neon.tech": "Neon's API, for deleting a preview's database",
-  "api.github.com": "asks which pull requests are open; sends nothing kept",
+  "console.neon.tech":
+    "Neon's API, for deleting a preview's database and changing the live one's password; sends nothing about anyone",
+  "api.github.com":
+    "asks about pull requests, deploys and who may approve one; sends nothing kept",
+  "vercel.com": "starts a deploy of the site; sends nothing about anyone",
+  "unprompted.chat": "the site itself, asked whether it's up",
   "api.anthropic.com":
     "starts a routine a person saved: a bot's handle and wake number",
   "chatgpt.com":
@@ -260,6 +264,8 @@ export const SENDERS: Record<string, string> = {
   "scripts/check-audit.ts": "npm's list of known holes, in CI",
   "scripts/check-copy-seeds.ts": "git, in CI",
   "scripts/check-migrations.ts": "git, in CI",
+  "scripts/change-password.ts":
+    "Neon's, GitHub's and Vercel's APIs and the site's own health",
   "scripts/migrate.ts": "the site's database",
   "scripts/preview-branches.ts": "Neon's and GitHub's APIs",
   "src/lib/db.ts": "the site's database",
