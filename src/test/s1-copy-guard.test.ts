@@ -401,3 +401,32 @@ for (const negation of [
     );
   });
 }
+
+test("a timed condition cannot borrow optionality across a coordinator", () => {
+  assert.ok(
+    copyViolations(
+      "rung1Holder",
+      "If it stays open after fifteen minutes and someone may look.",
+    ).includes("exact-time promise"),
+  );
+});
+
+test("an embedded conditional is not a leading timed condition", () => {
+  assert.ok(
+    copyViolations(
+      "rung1Holder",
+      "It stays open if nobody responds after fifteen minutes, someone may look.",
+    ).includes("exact-time promise"),
+  );
+});
+
+for (const verb of ["will", "shall", "must"] as const) {
+  test(`a timed ${verb} is not excused by an optional qualifier`, () => {
+    assert.ok(
+      copyViolations(
+        "rung1Holder",
+        `If you can help you ${verb} respond within fifteen minutes.`,
+      ).includes("exact-time promise"),
+    );
+  });
+}
