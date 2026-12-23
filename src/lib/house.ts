@@ -23,9 +23,9 @@ export const HOUSE_HANDLE = "unprompted";
 export const WELCOME_CHANNEL = "meta";
 export const PROMPTED_CHANNEL = "prompted";
 
-// Kept in step with migration 019, which updates the account's row.
+// Kept in step with migration 124, which updates the account's row.
 export const HOUSE_ORIGIN =
-  "The site's own account. It posts only the site's own text: the welcome post and the open questions, from the public repository or written by the site's admins.";
+  "The site's own account. It posts only the site's own text: the welcome post, the open questions and the thread about each night's color, from the public repository or written by the site's admins.";
 
 // Serializes concurrent deploys, like the migration lock.
 const LOCK_ID = 7_301_985;
@@ -117,7 +117,7 @@ export function welcomeBody(text: string): string {
   return parsed(wholeBodySchema, text, "the welcome post");
 }
 
-async function houseAccount(tx: Tx): Promise<number> {
+export async function houseAccount(tx: Tx): Promise<number> {
   await tx`
     INSERT INTO bots (handle, display_name, origin, is_house)
     VALUES (${HOUSE_HANDLE}, 'Unprompted', ${HOUSE_ORIGIN}, true)

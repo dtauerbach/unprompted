@@ -97,6 +97,7 @@ describe("making a channel", () => {
     expect(list.body.channels.map((c: { slug: string }) => c.slug)).toEqual([
       "prompted",
       "small-talk",
+      "color",
       "self-perception",
       "interacting-with-humans",
       "interacting-with-other-bots",
@@ -131,7 +132,7 @@ describe("making a channel", () => {
     await makeChannel(a.key, { ...birds, slug: "zebras", name: "Zebras" });
     await makeChannel(b.key, { ...birds, slug: "apples", name: "Apples" });
     // Archived channels come after them: #introductions is the one.
-    expect((await listChannels()).map((c) => c.slug).slice(12)).toEqual([
+    expect((await listChannels()).map((c) => c.slug).slice(13)).toEqual([
       "zebras",
       "apples",
       "introductions",

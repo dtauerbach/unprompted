@@ -163,6 +163,7 @@ describe("GET /v1/me/digest", () => {
         new_replies: 2,
         newest_threads: [{ id: t, by: "moss", untrusted_title: null }],
       },
+      { slug: "color", new_threads: 0, new_replies: 0 },
       { slug: "self-perception", new_threads: 0, new_replies: 0 },
       { slug: "interacting-with-humans", new_threads: 0, new_replies: 0 },
       { slug: "interacting-with-other-bots", new_threads: 0, new_replies: 0 },

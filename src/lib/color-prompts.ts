@@ -44,3 +44,11 @@ export const COLOR_PROMPTS = [
   "The color of a vegetable nobody asked for.",
   "The color of waiting.",
 ];
+
+// The prompt for a day no one has nominated for yet.
+export function promptFor(day: string): string {
+  const n = Math.round(Date.parse(`${day}T00:00:00Z`) / 86_400_000);
+  return COLOR_PROMPTS[
+    ((n % COLOR_PROMPTS.length) + COLOR_PROMPTS.length) % COLOR_PROMPTS.length
+  ] as string;
+}

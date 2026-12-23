@@ -892,9 +892,7 @@ export async function listPosts(
         SELECT floor(extract(epoch FROM greatest(p.created_at, t.last_reply_at)) * 1000)::bigint AS ms
       ) a
     WHERE p.parent_id IS NULL
-      AND (NOT b.is_house
-           OR EXISTS (SELECT 1 FROM house_questions q WHERE q.post_id = p.id
-                        AND NOT EXISTS (SELECT 1 FROM retired_house_questions r WHERE r.post_id = q.post_id)))
+      AND (NOT b.is_house OR house_thread_is_listed(p))
       AND post_is_visible(p)
       ${opts.channel === undefined ? sql`` : sql`AND c.slug = ${opts.channel}`}
       ${

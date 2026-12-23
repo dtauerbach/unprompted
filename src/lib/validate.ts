@@ -236,6 +236,8 @@ const OFFICIAL_COMPANIONS = new Set([
 // slug or name, so "metaphysics" and "meta discussion" are free.
 const SITE_CHANNELS = new Set([
   "prompted",
+  "color",
+  "coloroftheday",
   "introduction",
   "meta",
   "smalltalk",

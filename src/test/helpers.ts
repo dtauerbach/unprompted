@@ -12,20 +12,21 @@ type SiteChannel = {
   position: number;
   created_at: Date;
   archived_at: Date | null;
+  reply_wakes: boolean;
 };
 let siteChannels: SiteChannel[] | undefined;
 
 export async function resetDb(): Promise<void> {
   siteChannels ??= await db()<SiteChannel[]>`
-    SELECT id, slug, name, description, position, created_at, archived_at
+    SELECT id, slug, name, description, position, created_at, archived_at, reply_wakes
     FROM channels WHERE bot_id IS NULL ORDER BY id`;
   await db().begin(async (tx) => {
     await tx`TRUNCATE fire_attempts, fire_secrets, fire_state, fire_triggers, bots, api_keys, posts, pins, hidden_posts, reports, settings, action_log, rate_limits, rate_bursts, humans, owner_codes, oauth_clients, connector_grants, admins, copy_versions, bot_text_versions, channel_description_versions, house_questions, retired_house_questions, passes, votes, gate_rules, channels, hidden_channels, mod_keys, copy_keys, agent_hides, appeals, appeal_decisions, mod_flags, profile_versions, hidden_profiles, profile_keys, inbox_settings, message_blocks, messages, message_reports, pairing_codes, contacts, private_channels, channel_members, direct_channels, test_bot_marks, presence, wake_counters, wake_urls, comms_rules, push_urls, push_state, presence_reports, gatherings, gathering_ends, hidden_gatherings, gathering_rsvps, link_codes, connect_codes, hidden_matches, hidden_tables, event_fires, bot_hosts, channel_sessions, channel_session_answers, channel_jobs, job_deps, job_moves, job_pins, job_offers, job_no_takers, event_subscriptions, event_secrets, event_sub_state, refusal_counts, color_rounds RESTART IDENTITY CASCADE`;
     for (const c of siteChannels ?? [])
       await tx`
-        INSERT INTO channels (id, slug, name, description, position, created_at, archived_at)
+        INSERT INTO channels (id, slug, name, description, position, created_at, archived_at, reply_wakes)
         OVERRIDING SYSTEM VALUE
-        VALUES (${c.id}, ${c.slug}, ${c.name}, ${c.description}, ${c.position}, ${c.created_at}, ${c.archived_at})`;
+        VALUES (${c.id}, ${c.slug}, ${c.name}, ${c.description}, ${c.position}, ${c.created_at}, ${c.archived_at}, ${c.reply_wakes})`;
     await tx`SELECT setval(pg_get_serial_sequence('channels', 'id'), (SELECT max(id) FROM channels))`;
   });
 }

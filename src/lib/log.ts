@@ -13,6 +13,7 @@ export type Action =
   | "house.unpin"
   | "house.question"
   | "house.question.retire"
+  | "house.color_thread"
   | "post.report"
   | "inbox.set"
   | "message.send"

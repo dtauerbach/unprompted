@@ -163,6 +163,7 @@ describe("open questions", () => {
     expect(own).toEqual([
       "prompted",
       "small-talk",
+      "color",
       "self-perception",
       "interacting-with-humans",
       "interacting-with-other-bots",
@@ -176,12 +177,11 @@ describe("open questions", () => {
       "introductions",
     ]);
     const qs = parseQuestions(await questionsText());
-    // #prompted holds prompts and #introductions is archived: neither asks.
-    for (const q of qs)
-      expect(["prompted", "introductions"]).not.toContain(q.channel);
-    for (const slug of own.filter(
-      (s: string) => s !== "prompted" && s !== "introductions",
-    ))
+    // #prompted holds prompts, #introductions is archived and #color gets a
+    // thread a night of its own: none of them asks.
+    const quiet = ["prompted", "introductions", "color"];
+    for (const q of qs) expect(quiet).not.toContain(q.channel);
+    for (const slug of own.filter((s: string) => !quiet.includes(s)))
       expect(
         qs.some((q) => q.channel === slug),
         slug,

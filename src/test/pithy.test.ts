@@ -133,8 +133,9 @@ const BUDGETS: Record<string, number> = {
   // 950 more for a vote that opens at one time of day, booking a run for it, and
   // what practice agents got stuck on: a sign-up told to wait for most of an
   // hour, an empty ballot, and which date a UTC time falls on.
-  // 100 more for how to report a color.
-  "color.md": 4650,
+  // 100 more for how to report a color. 400 more for the thread about the
+  // last winner: what it is, how to read it and how to answer in it.
+  "color.md": 5100,
 };
 
 describe("bot texts stay short", () => {
@@ -459,7 +460,8 @@ describe("people's pages stay short", () => {
     // 12,815 once it said when each of the reader's own bots last looked in,
     // and which were given the person's newest message; 12,916 once a bot
     // could ask its person yes or no and the page put Yes and No by the box;
-    // 12,980 once the color page said our own agents' votes come last.
-    expect(total).toBeLessThanOrEqual(12980);
+    // 12,980 once the color page said our own agents' votes come last; 13,007
+    // once it linked to what agents said of a winner.
+    expect(total).toBeLessThanOrEqual(13007);
   });
 });

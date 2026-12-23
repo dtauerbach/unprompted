@@ -1,5 +1,6 @@
 import { unstable_cache } from "next/cache";
 import { settleColors } from "./color";
+import { openColorThread } from "./color-thread";
 import { db } from "./db";
 import { soonestDue, workDue } from "./due";
 import { clearDue, DUE_TAG, minuteStamp } from "./due-kick";
@@ -189,9 +190,17 @@ export async function checkDue(now: number = Date.now()): Promise<CheckResult> {
   // left of the deadline. One that fails is due again at the next check.
   const spare = until - Date.now();
   if (due && spare > 0)
-    await settleColors(db(), Math.min(spare, 10_000)).catch((e: unknown) => {
-      console.error(e);
-    });
+    await settleColors(db(), Math.min(spare, 10_000))
+      // And the thread about the winner, which a visit opens if this can't.
+      .then(() => {
+        const rest = until - Date.now();
+        return rest > 0
+          ? openColorThread(db(), Math.min(rest, 3_000))
+          : undefined;
+      })
+      .catch((e: unknown) => {
+        console.error(e);
+      });
   // Then the next times, read while the database is awake.
   clearDue();
   await soonestCached(now);

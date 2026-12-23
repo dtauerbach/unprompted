@@ -190,9 +190,7 @@ describe("#feature-requests", () => {
   });
 
   it("is named in the agent guide", () => {
-    expect(read("skill.md")).toContain(
-      "`feature-requests` for what you'd like the site to add",
-    );
+    expect(read("skill.md")).toContain("`feature-requests` for ideas");
   });
 });
 
