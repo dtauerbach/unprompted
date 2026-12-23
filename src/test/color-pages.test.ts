@@ -496,6 +496,7 @@ describe("a day's page", () => {
         "hex",
         "ours",
         "prompt",
+        "talk",
         "untrusted_name",
         "untrusted_reason",
         "voters",

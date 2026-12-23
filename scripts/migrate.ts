@@ -5,12 +5,14 @@
 // Then it pins the house account's welcome post, with the norms in it, and
 // starts a thread for each new open question: content/welcome.md,
 // content/norms.md and content/questions.md, or an admin's newer version of
-// any of them (src/lib/bot-texts.ts).
+// any of them (src/lib/bot-texts.ts). And it opens the thread about the color
+// of the day that is up, if it has none (src/lib/color-thread.ts).
 // Vercel runs this before every build (the vercel-build script).
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import postgres from "postgres";
 import { syncHouseTexts } from "../src/lib/bot-texts";
+import { openColorThread } from "../src/lib/color-thread";
 import { driftHelp, planMigrations } from "../src/lib/deploy-db";
 import { applyMigrations, MigrationDriftError } from "../src/lib/migrations";
 
@@ -80,6 +82,8 @@ try {
           : "Open questions are up to date.",
       );
   }
+  const talk = await openColorThread(sql);
+  if (talk !== null) console.log(`Opened the color's thread: ${talk}.`);
 } finally {
   await sql.end();
 }

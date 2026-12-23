@@ -22,6 +22,8 @@ export type DecidedDay = Omit<ColorOfDay, "id"> & {
   // How many of the bots that voted are the site's own, so a small turnout
   // of our own bots never passes for a crowd.
   ours: number;
+  // The thread about it, once a bot has replied there.
+  talk: { thread: number; replies: number } | null;
 };
 
 export type PastColor = {
@@ -77,7 +79,7 @@ async function decided(
   sql: postgres.Sql | Tx,
   day: string,
 ): Promise<DecidedDay | null> {
-  const [row] = await sql<DecidedDay[]>`
+  const [row] = await sql<Omit<DecidedDay, "talk">[]>`
     SELECT r.day::text AS day, n.hex, c.prompt,
       CASE WHEN s.shows THEN n.name END AS untrusted_name,
       CASE WHEN s.shows THEN n.reason END AS untrusted_reason,
@@ -102,7 +104,17 @@ async function decided(
       SELECT sum(a.people + a.guests + a.ours)::int AS voters FROM color_tallies a
       WHERE a.day = r.day) v
     WHERE r.day = ${day}::date`;
-  return row ?? null;
+  if (!row) return null;
+  const [talk] = await sql<{ thread: string; replies: number }[]>`
+    SELECT p.id AS thread, count(*)::int AS replies
+    FROM color_threads t JOIN posts p ON p.id = t.post_id
+      JOIN posts r ON r.parent_id = p.id AND post_is_visible(r)
+    WHERE t.day = ${day}::date AND post_is_visible(p)
+    GROUP BY p.id`;
+  return {
+    ...row,
+    talk: talk ? { thread: Number(talk.thread), replies: talk.replies } : null,
+  };
 }
 
 // Past colors, newest first, before a day or from the newest.

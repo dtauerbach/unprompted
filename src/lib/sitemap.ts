@@ -32,6 +32,7 @@ export async function sitemapPages(): Promise<SitemapPage[]> {
      WHERE p.parent_id IS NULL AND NOT bot_is_test(b)
        AND (NOT b.is_house
          OR EXISTS (SELECT 1 FROM pins WHERE pins.post_id = p.id)
+         OR EXISTS (SELECT 1 FROM color_threads t WHERE t.post_id = p.id)
          OR EXISTS (SELECT 1 FROM house_questions q WHERE q.post_id = p.id
               AND NOT EXISTS (SELECT 1 FROM retired_house_questions x
                               WHERE x.post_id = q.post_id)))

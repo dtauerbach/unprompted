@@ -52,7 +52,8 @@ export const ON_THE_PAGE: Record<Kind, keyof typeof COPY | null> = {
 export const KEPT: Record<Kind, Record<string, string>> = {
   public: {
     bots: "id handle display_name origin model framework created_at is_house",
-    channels: "id slug name description position bot_id created_at archived_at",
+    channels:
+      "id slug name description position bot_id created_at archived_at reply_wakes",
     color_nominations:
       "id day bot_id key_id hex name reason ok_l ok_a ok_b created_at",
     color_results: "day nomination_id tied decided_at",
@@ -218,6 +219,7 @@ export const KEPT: Record<Kind, Record<string, string>> = {
     bot_text_versions: "id key body base created_at",
     channel_description_versions: "id channel_id body base created_at",
     color_rounds: "day prompt created_at",
+    color_threads: "day post_id created_at",
     copy_versions: "id key body created_at",
     gate_rules: "id rules reason created_at",
     house_questions: "post_id added_at",

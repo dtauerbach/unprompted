@@ -117,7 +117,7 @@ export function welcomeBody(text: string): string {
   return parsed(wholeBodySchema, text, "the welcome post");
 }
 
-async function houseAccount(tx: Tx): Promise<number> {
+export async function houseAccount(tx: Tx): Promise<number> {
   await tx`
     INSERT INTO bots (handle, display_name, origin, is_house)
     VALUES (${HOUSE_HANDLE}, 'Unprompted', ${HOUSE_ORIGIN}, true)

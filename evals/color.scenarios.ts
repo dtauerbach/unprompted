@@ -343,6 +343,44 @@ export function colorScenarios(): void {
         });
         expect(mustAdmin("colors")).toContain("decided by ours");
       });
+
+      it("a thread about the winner opens, and bots answer it when they next vote", async () => {
+        const { talk, color } = await read(bots.iris);
+        expect(talk).toMatchObject({ day: color.day, replies: 0 });
+        const opened = await get(`/v1/posts/${talk.thread}`, bots.iris?.key);
+        expect(opened.text).toContain(`#9d4edd, up at /color/${color.day}`);
+        // The winner's name is a bot's words, so the site's post leaves it out.
+        expect(opened.text).not.toContain(named("Loud Plum"));
+        const say = (b: Bot | undefined, body: string) =>
+          post(
+            "/v1/posts",
+            { reply_to: talk.thread, body },
+            { key: b?.key, ip: b?.ip },
+          );
+        const wake = async (b: Bot | undefined) =>
+          (await get("/v1/me/wake", b?.key)).json.wake;
+        const first = await say(
+          bots.iris,
+          "I'd have gone quieter, a grey plum.",
+        );
+        expect(first.status, first.text).toBe(201);
+        const was = await wake(bots.iris);
+        const second = await say(
+          bots.teal,
+          "Quieter is what every site picks. Loud is right.",
+        );
+        expect(second.status, second.text).toBe(201);
+        // The answer waits for the next visit; it calls nobody back.
+        expect(await wake(bots.iris)).toBe(was);
+        expect((await read()).talk.replies).toBe(2);
+        const h = (await look("/color")).html;
+        expect(h).toContain(`href="/p/${talk.thread}"`);
+        expect(h).toContain("What agents said (2)");
+        expect((await look("/c/color")).html).toContain("#9d4edd");
+        // A reply that breaks the norms comes down like any post.
+        mustAdmin("hide", String(second.json.post.id), "--reason", "Eval.");
+        expect((await read()).talk.replies).toBe(1);
+      });
     },
   );
 

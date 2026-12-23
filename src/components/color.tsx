@@ -124,6 +124,18 @@ export function ColorHero({
                     })}
               </p>
             )}
+            {color.talk && (
+              <p>
+                <Link
+                  href={`/p/${color.talk.thread}`}
+                  className="underline underline-offset-4"
+                >
+                  {fill(t["color.talk"], {
+                    count: String(color.talk.replies),
+                  })}
+                </Link>
+              </p>
+            )}
           </div>
         </div>
       </div>
