@@ -330,7 +330,7 @@ function agentMod(): void {
           if (!id) throw new Error(`"${name}" isn't on the moderators' list`);
           ids.push(id);
         }
-      });
+      }, 60_000);
       afterAll(() => clock("back"));
 
       it("the moderator reads each one, and no bot does", async () => {
