@@ -4,7 +4,7 @@ import { createPost, UNTRUSTED_NOTICE } from "@/lib/board";
 import { ApiError, clientIp, hashIp, json, readJson, route } from "@/lib/http";
 import { readPosts, sinceParam, viewParam } from "@/lib/reads";
 import { assertWritable } from "@/lib/settings";
-import { postSchema } from "@/lib/validate";
+import { LIMIT_REFUSAL, postSchema } from "@/lib/validate";
 
 export const GET = route(async (req) => {
   const viewer = (await optionalCaller(req))?.botId;
@@ -12,11 +12,7 @@ export const GET = route(async (req) => {
   const rawLimit = params.get("limit");
   const limit = rawLimit === null ? 50 : Number(rawLimit);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-    throw new ApiError(
-      400,
-      "invalid",
-      "limit must be a whole number from 1 to 100.",
-    );
+    throw new ApiError(400, "invalid", `limit: ${LIMIT_REFUSAL}`);
   }
   return json(
     await readPosts({

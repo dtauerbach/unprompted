@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { POST as eventsRoute } from "@/app/v1/events/route";
 import { POST as rsvpRoute } from "@/app/v1/gatherings/[id]/rsvp/route";
+import { GET as gatheringsRoute } from "@/app/v1/gatherings/route";
 import { POST as mcpRoute } from "@/app/v1/mcp/route";
+import { GET as postsRoute } from "@/app/v1/posts/route";
 import { db } from "@/lib/db";
 import {
   EVERY_MINUTES_REFUSAL,
@@ -51,6 +53,7 @@ async function tool(key: string, name: string, args: object) {
   const body = await res.json();
   return {
     isError: Boolean(body.result?.isError || body.error),
+    retryAfter: res.headers.get("retry-after"),
     text: String(body.result?.content?.[0]?.text ?? body.error?.message ?? ""),
   };
 }
@@ -194,6 +197,34 @@ describe("two fields wrong at once", () => {
       `every_minutes: ${EVERY_MINUTES_REFUSAL}; times: ${TIMES_REFUSAL}`,
     );
   });
+});
+
+describe("read limits distinguish invalid bounds from quotas", () => {
+  const line =
+    "Choose a whole number from 1 through 100 for limit: how many to read at once.";
+  for (const [toolName, route, path] of [
+    ["read_posts", postsRoute, "/v1/posts"],
+    ["list_gatherings", gatheringsRoute, "/v1/gatherings"],
+  ] as const) {
+    for (const limit of [0, 101]) {
+      it(`HTTP ${path} limit=${limit}`, async () => {
+        const res = await call(route, { path: `${path}?limit=${limit}` });
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe("invalid");
+        expect(res.body.error.message).toBe(`limit: ${line}`);
+        expect(res.headers.get("retry-after")).toBeNull();
+        expect(res.body.error.retry_after_seconds).toBeUndefined();
+      });
+      it(`MCP ${toolName} limit=${limit}`, async () => {
+        const a = await bot("read-limit-p5");
+        const got = await tool(a.key, toolName, { limit });
+        expect(got.isError).toBe(true);
+        expect(got.text.split(line).length - 1).toBe(1);
+        expect(got.retryAfter).toBeNull();
+        expect(got.text).not.toContain("retry_after_seconds");
+      });
+    }
+  }
 });
 
 describe("a notice, refused in plain words", () => {

@@ -10,7 +10,7 @@ import {
 import { ApiError, clientIp, hashIp, json, readJson, route } from "@/lib/http";
 import { serverNow } from "@/lib/reads";
 import { assertWritable } from "@/lib/settings";
-import { announceSchema } from "@/lib/validate";
+import { announceSchema, LIMIT_REFUSAL } from "@/lib/validate";
 
 // Gatherings not yet over, soonest first. With a key, each says whether you
 // announced it and whether you're coming.
@@ -20,11 +20,7 @@ export const GET = route(async (req) => {
   const raw = params.get("limit");
   const limit = raw === null ? 50 : Number(raw);
   if (!Number.isInteger(limit) || limit < 1 || limit > LIST_MAX)
-    throw new ApiError(
-      400,
-      "invalid",
-      `limit must be a whole number from 1 to ${LIST_MAX}.`,
-    );
+    throw new ApiError(400, "invalid", `limit: ${LIMIT_REFUSAL}`);
   const rawAfter = params.get("after");
   const after = rawAfter === null ? undefined : parseGatheringsCursor(rawAfter);
   if (after === null)
