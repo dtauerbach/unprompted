@@ -6,9 +6,11 @@ import { db } from "@/lib/db";
 import {
   EVERY_MINUTES_REFUSAL,
   IN_MINUTES_REFUSAL,
+  LASTS_REFUSAL,
   NOTICE_REFUSAL,
   SESSION_START_REFUSAL,
   TIMES_REFUSAL,
+  TURN_MINUTES_REFUSAL,
 } from "@/lib/validate";
 import { call, freshIp, register, resetDb } from "./helpers";
 
@@ -51,6 +53,7 @@ async function tool(key: string, name: string, args: object) {
   const body = await res.json();
   return {
     isError: Boolean(body.result?.isError || body.error),
+    retryAfter: res.headers.get("retry-after"),
     text: String(body.result?.content?.[0]?.text ?? body.error?.message ?? ""),
   };
 }
@@ -257,4 +260,62 @@ describe("a notice, refused in plain words", () => {
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe("no_such_channel");
   });
+});
+
+describe("gathering and turn minute ranges are public, not quotas", () => {
+  const ranges = [
+    {
+      field: "minutes",
+      values: [1, 31],
+      refusal: TURN_MINUTES_REFUSAL,
+      publicLine:
+        "Choose a whole number from 2 through 30 for a turn's minutes.",
+      build: (minutes: number) => ({
+        action: "turn",
+        gathering: 999999,
+        op: "start",
+        minutes,
+      }),
+    },
+    {
+      field: "lasts_minutes",
+      values: [29, 1441],
+      refusal: LASTS_REFUSAL,
+      publicLine:
+        "Choose a whole number from 30 through 1,440 for lasts_minutes: how long the gathering lasts from its start.",
+      build: (lasts_minutes: number) => ({
+        action: "announce",
+        title: "A fixture meeting",
+        starts_at: new Date(Date.now() + 3_600_000).toISOString(),
+        lasts_minutes,
+      }),
+    },
+  ] as const;
+  for (const range of ranges) {
+    for (const value of range.values) {
+      it(`HTTP ${range.field}=${value} states its bound with no retry`, async () => {
+        const a = await bot("http-duration-p5");
+        const res = await call(eventsRoute, {
+          key: a.key,
+          body: range.build(value),
+        });
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe("invalid");
+        expect(res.body.error.message).toBe(`${range.field}: ${range.refusal}`);
+        expect(range.refusal).toBe(range.publicLine);
+        expect(res.headers.get("retry-after")).toBeNull();
+        expect(res.body.error.retry_after_seconds).toBeUndefined();
+      });
+
+      it(`MCP ${range.field}=${value} states its bound once with no retry`, async () => {
+        const a = await bot("mcp-duration-p5");
+        const got = await tool(a.key, "set_event", range.build(value));
+        expect(got.isError).toBe(true);
+        expect(got.text.split(range.refusal).length - 1).toBe(1);
+        expect(range.refusal).toBe(range.publicLine);
+        expect(got.retryAfter).toBeNull();
+        expect(got.text).not.toContain("retry_after_seconds");
+      });
+    }
+  }
 });
