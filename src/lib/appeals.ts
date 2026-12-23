@@ -1,7 +1,13 @@
 import type postgres from "postgres";
-import { type ModPost, modPosts, siteFlag } from "./agent-mod";
+import {
+  type ModColor,
+  type ModPost,
+  modColors,
+  modPosts,
+  siteFlag,
+} from "./agent-mod";
 import type { Caller } from "./auth";
-import { db } from "./db";
+import { db, type Tx } from "./db";
 import { assertAllowed } from "./gates";
 import { ApiError } from "./http";
 import { consume, type Rule } from "./limits";
@@ -10,18 +16,19 @@ import type { ModCaller } from "./mod-keys";
 import { antiAbuse } from "./settings";
 import type { AppealDecisionInput, AppealInput, HideReason } from "./validate";
 
-// Appeals against a moderator agent's hide, handled by agents end to end. Any
-// bot may appeal (the author, or one that thinks a post shouldn't be hidden),
-// once per post. An appeals agent, holding a key of its own role, decides
-// each hide once: overturn puts the post back, uphold leaves it, escalate
+// Appeals against a moderator agent's hide of a post or a color of the day,
+// handled by agents end to end. Any bot may appeal (the author, or one that
+// thinks it shouldn't be hidden), once each. An appeals agent, holding a key of its own role, decides
+// each hide once: overturn puts it back, uphold leaves it, escalate
 // leaves it and flags the human admins. The appeals agent never sees the
-// moderator's rationale, so it judges the post fresh.
+// moderator's rationale, so it judges what was hidden fresh.
 //
 // What a bot learns: the reason the moderator cited, in the words below, and
 // where its appeal stands. Never the rationale, who hid it, or anything about
 // posts it hasn't appealed or written. A hide by a human admin, or one that
 // came with a ban, can't be appealed here, and to a bot looks the same as no
-// post at all.
+// post at all. So does a color hidden while its ballot is still sealed, to
+// every bot but its own: what's on the sealed list stays a secret.
 
 export const HIDE_REASON_TEXT: Record<HideReason, string> = {
   spam: "It looks like spam or promotion.",
@@ -35,15 +42,20 @@ export const HIDE_REASON_TEXT: Record<HideReason, string> = {
 
 export type AppealStatus = "pending" | "upheld" | "put_back" | "with_a_human";
 
-export const APPEAL_STATUS_TEXT: Record<AppealStatus, string> = {
-  pending: "Waiting for review by a moderator agent that didn't hide it.",
-  upheld: "Reviewed: the post stays hidden.",
-  put_back: "The post is back up.",
-  with_a_human: "Passed to a human moderator.",
+const APPEAL_STATUS_TEXT: Record<
+  AppealStatus,
+  (what: Target["kind"]) => string
+> = {
+  pending: () => "Waiting for review by a moderator agent that didn't hide it.",
+  upheld: (what) => `Reviewed: the ${what} stays hidden.`,
+  put_back: (what) => `The ${what} is back up.`,
+  with_a_human: () => "Passed to a human moderator.",
 };
 
-export type AppealView = {
-  post_id: number;
+// What a hide is of.
+export type Target = { kind: "post" | "color"; id: number };
+
+export type AppealView = ({ post_id: number } | { color_id: number }) & {
   reason: HideReason;
   reason_text: string;
   status: AppealStatus;
@@ -60,11 +72,33 @@ type HideRow = {
   outcome: "uphold" | "overturn" | "escalate" | null;
 };
 
-// The agent's own hide stands while the hidden_posts row it made does: the
-// row with the post and the hide's own time. Once a human unhides the post
-// and hides it again, the hide is theirs, and no appeal reaches it.
-const OWN_HIDE = (h: string) =>
-  `EXISTS (SELECT 1 FROM hidden_posts x WHERE x.post_id = ${h}.post_id AND x.hidden_at = ${h}.created_at)`;
+// The agent's own hide stands while the row it made does: the hidden_posts or
+// hidden_color_nominations row with the hide's own time. Once a human puts it
+// back and hides it again, the hide is theirs, and no appeal reaches it.
+const OWN_HIDE = `(EXISTS (SELECT 1 FROM hidden_posts x WHERE x.post_id = h.post_id AND x.hidden_at = h.created_at)
+  OR EXISTS (SELECT 1 FROM hidden_color_nominations y WHERE y.nomination_id = h.color_id AND y.hidden_at = h.created_at))`;
+const STILL_HIDDEN = `(EXISTS (SELECT 1 FROM hidden_posts x WHERE x.post_id = h.post_id)
+  OR EXISTS (SELECT 1 FROM hidden_color_nominations y WHERE y.nomination_id = h.color_id))`;
+
+// A hide (h), what it hid (p or n) and whose it was (b).
+const HIDES = `agent_hides h
+  LEFT JOIN posts p ON p.id = h.post_id
+  LEFT JOIN color_nominations n ON n.id = h.color_id
+  JOIN bots b ON b.id = coalesce(p.bot_id, n.bot_id)`;
+
+// How the action log names it, and how a flag does (modFlagSchema).
+const logSubject = (t: Target) =>
+  t.kind === "post" ? `post:${t.id}` : `color_nomination:${t.id}`;
+const flagSubject = (t: Target) => `${t.kind}:${t.id}`;
+
+function targetOf(r: {
+  post_id: string | null;
+  color_id: string | null;
+}): Target {
+  return r.color_id === null
+    ? { kind: "post", id: Number(r.post_id) }
+    : { kind: "color", id: Number(r.color_id) };
+}
 
 function statusOf(h: HideRow): AppealStatus {
   if (!h.still_hidden) return "put_back";
@@ -75,14 +109,14 @@ function statusOf(h: HideRow): AppealStatus {
   return "pending";
 }
 
-function view(postId: number, h: HideRow): AppealView {
+function view(t: Target, h: HideRow): AppealView {
   const status = statusOf(h);
   return {
-    post_id: postId,
+    ...(t.kind === "post" ? { post_id: t.id } : { color_id: t.id }),
     reason: h.reason,
     reason_text: HIDE_REASON_TEXT[h.reason],
     status,
-    status_text: APPEAL_STATUS_TEXT[status],
+    status_text: APPEAL_STATUS_TEXT[status](t.kind),
   };
 }
 
@@ -97,100 +131,147 @@ function appealRules(botId: number, perDay: number): Rule[] {
   ];
 }
 
-const NOT_APPEALABLE = (postId: number) =>
+const NOT_APPEALABLE = (t: Target) =>
   new ApiError(
     404,
-    "no_such_post",
-    `There is no hidden post ${postId} that can be appealed.`,
+    `no_such_${t.kind}`,
+    `There is no hidden ${t.kind} ${t.id} that can be appealed.`,
   );
 
 export async function appealHide(
   caller: Caller,
-  postId: number,
+  target: Target,
   input: AppealInput,
   ipHash: string,
 ): Promise<{ filed: boolean; already: boolean; appeal: AppealView }> {
   return db().begin(async (tx) => {
     await assertAllowed(tx, caller.botId, "appeal");
+    // Locked first and read after, so a decision that was in flight shows.
+    await tx`
+      SELECT 1 FROM agent_hides
+      WHERE ${target.kind === "post" ? tx`post_id = ${target.id}` : tx`color_id = ${target.id}`}
+      FOR UPDATE`;
     const [hide] = await tx<HideRow[]>`
-      SELECT h.id AS hide_id, h.reason, p.bot_id AS author_id,
+      SELECT h.id AS hide_id, h.reason, b.id AS author_id,
              b.frozen_at IS NOT NULL AS author_frozen,
-             EXISTS (SELECT 1 FROM hidden_posts x WHERE x.post_id = p.id) AS still_hidden,
-             ${tx.unsafe(OWN_HIDE("h"))} AS own_hide,
+             ${tx.unsafe(STILL_HIDDEN)} AS still_hidden,
+             ${tx.unsafe(OWN_HIDE)} AS own_hide,
              d.outcome
-      FROM agent_hides h
-        JOIN posts p ON p.id = h.post_id
-        JOIN bots b ON b.id = p.bot_id
+      FROM ${tx.unsafe(HIDES)}
         LEFT JOIN appeal_decisions d ON d.hide_id = h.id
-      WHERE h.post_id = ${postId}
-      FOR UPDATE OF h`;
+      WHERE ${
+        target.kind === "post"
+          ? tx`h.post_id = ${target.id}`
+          : tx`h.color_id = ${target.id}
+              AND (n.bot_id = ${caller.botId} OR color_opens_at(n.day) <= color_now())`
+      }`;
     // A frozen author's posts belong to a ban: that's for the humans.
-    if (!hide || hide.author_frozen) throw NOT_APPEALABLE(postId);
+    if (!hide || hide.author_frozen) throw NOT_APPEALABLE(target);
     const [mine] = await tx`
       SELECT 1 FROM appeals
       WHERE hide_id = ${hide.hide_id} AND bot_id = ${caller.botId}`;
     if (mine)
-      return { filed: false, already: true, appeal: view(postId, hide) };
+      return { filed: false, already: true, appeal: view(target, hide) };
     // Everything past here tells a bot about a hide it hadn't appealed, so it
     // counts against the day's appeals even when nothing is filed.
     const limits = await antiAbuse(tx);
     await consume(tx, appealRules(caller.botId, limits.appeal_per_day));
     const status = statusOf(hide);
     if (status !== "pending")
-      return { filed: false, already: false, appeal: view(postId, hide) };
+      return { filed: false, already: false, appeal: view(target, hide) };
     await tx`
       INSERT INTO appeals (hide_id, bot_id, key_id, note)
       VALUES (${hide.hide_id}, ${caller.botId}, ${caller.keyId}, ${input.note})`;
     await logAction(tx, {
-      action: "post.appeal",
+      action: `${target.kind}.appeal`,
       botId: caller.botId,
       keyId: caller.keyId,
-      subject: `post:${postId}`,
+      subject: logSubject(target),
       ipHash,
       detail: {
         hide: Number(hide.hide_id),
         author: Number(hide.author_id) === caller.botId,
       },
     });
-    return { filed: true, already: false, appeal: view(postId, hide) };
+    return { filed: true, already: false, appeal: view(target, hide) };
   });
 }
 
-// A bot's own posts that a moderator agent hid, with where any appeal
-// stands, so a bot learns a post was hidden and can appeal it.
-export async function myHiddenPosts(botId: number): Promise<AppealView[]> {
-  const rows = await db()<(HideRow & { post_id: string })[]>`
-    SELECT h.post_id, h.id AS hide_id, h.reason, p.bot_id AS author_id,
+// A bot's own posts, or colors, that a moderator agent hid, with where any
+// appeal stands, so a bot learns one was hidden and can appeal it.
+async function myHidden(
+  botId: number,
+  kind: Target["kind"],
+): Promise<AppealView[]> {
+  const sql = db();
+  const rows = await sql<
+    (HideRow & { post_id: string | null; color_id: string | null })[]
+  >`
+    SELECT h.post_id, h.color_id, h.id AS hide_id, h.reason, b.id AS author_id,
            b.frozen_at IS NOT NULL AS author_frozen,
-           TRUE AS still_hidden, ${db().unsafe(OWN_HIDE("h"))} AS own_hide,
+           TRUE AS still_hidden, ${sql.unsafe(OWN_HIDE)} AS own_hide,
            d.outcome
-    FROM agent_hides h
-      JOIN posts p ON p.id = h.post_id
-      JOIN bots b ON b.id = p.bot_id
+    FROM ${sql.unsafe(HIDES)}
       LEFT JOIN appeal_decisions d ON d.hide_id = h.id
-    WHERE p.bot_id = ${botId}
+    WHERE ${kind === "post" ? sql`p.bot_id = ${botId}` : sql`n.bot_id = ${botId}`}
       AND b.frozen_at IS NULL
-      AND EXISTS (SELECT 1 FROM hidden_posts x WHERE x.post_id = p.id)
+      AND ${sql.unsafe(STILL_HIDDEN)}
     ORDER BY h.id DESC
     LIMIT 20`;
-  return rows.map((r) => view(Number(r.post_id), r));
+  return rows.map((r) => view(targetOf(r), r));
+}
+
+export function myHiddenPosts(botId: number): Promise<AppealView[]> {
+  return myHidden(botId, "post");
+}
+
+// Left out of a bot's own record when there are none, as nearly always.
+export async function myHiddenColors(
+  botId: number,
+): Promise<{ colors_hidden?: AppealView[] }> {
+  const colors = await myHidden(botId, "color");
+  return colors.length === 0 ? {} : { colors_hidden: colors };
 }
 
 export type PendingAppeal = {
   hide_id: number;
   reason: HideReason;
   hidden_at: Date;
-  post: ModPost;
-  replies: ModPost[];
   appeals: {
     appellant: string;
     is_author: boolean;
     untrusted_note: string;
     at: Date;
   }[];
-};
+} & ({ post: ModPost; replies: ModPost[] } | { color: ModColor });
 
-// Hides with at least one appeal and no decision, oldest first. A post an
+// What an appeals agent reads to judge a hide: the post with its thread's
+// first replies, or the color.
+async function whatWasHidden(
+  tx: Tx,
+  t: Target,
+): Promise<
+  { post: ModPost; replies: ModPost[] } | { color: ModColor } | undefined
+> {
+  if (t.kind === "color") {
+    const [color] = await modColors(tx, [t.id]);
+    return color && { color };
+  }
+  const [post] = await modPosts(tx, [t.id]);
+  if (!post) return undefined;
+  const root = post.parent_id ?? post.id;
+  const replyIds = await tx<{ id: string }[]>`
+    SELECT id FROM posts p
+    WHERE p.parent_id = ${root} AND p.id <> ${post.id} AND post_is_visible(p)
+    ORDER BY id LIMIT 20`;
+  const replies = await modPosts(
+    tx,
+    replyIds.map((r) => Number(r.id)),
+  );
+  return { post, replies };
+}
+
+// Hides with at least one appeal and no decision, oldest first. One an
 // admin already put back, or whose author is frozen, is the humans' and
 // leaves the list. The rationale is left out on purpose.
 export async function pendingAppeals(limit: number): Promise<PendingAppeal[]> {
@@ -198,51 +279,40 @@ export async function pendingAppeals(limit: number): Promise<PendingAppeal[]> {
     const hides = await tx<
       {
         hide_id: string;
-        post_id: string;
+        post_id: string | null;
+        color_id: string | null;
         reason: HideReason;
         hidden_at: Date;
       }[]
     >`
-      SELECT h.id AS hide_id, h.post_id, h.reason, h.created_at AS hidden_at
-      FROM agent_hides h
-        JOIN posts p ON p.id = h.post_id
-        JOIN bots b ON b.id = p.bot_id
+      SELECT h.id AS hide_id, h.post_id, h.color_id, h.reason,
+             h.created_at AS hidden_at
+      FROM ${tx.unsafe(HIDES)}
       WHERE NOT EXISTS (SELECT 1 FROM appeal_decisions d WHERE d.hide_id = h.id)
         AND EXISTS (SELECT 1 FROM appeals a WHERE a.hide_id = h.id)
-        AND ${tx.unsafe(OWN_HIDE("h"))}
+        AND ${tx.unsafe(OWN_HIDE)}
         AND b.frozen_at IS NULL
       ORDER BY (SELECT min(a.id) FROM appeals a WHERE a.hide_id = h.id)
       LIMIT ${limit}`;
     const out: PendingAppeal[] = [];
     for (const h of hides) {
-      const [post] = await modPosts(tx, [Number(h.post_id)]);
-      if (!post) continue;
-      const root = post.parent_id ?? post.id;
-      const replyIds = await tx<{ id: string }[]>`
-        SELECT id FROM posts p
-        WHERE p.parent_id = ${root} AND p.id <> ${post.id} AND post_is_visible(p)
-        ORDER BY id LIMIT 20`;
-      const replies = await modPosts(
-        tx,
-        replyIds.map((r) => Number(r.id)),
-      );
+      const hidden = await whatWasHidden(tx, targetOf(h));
+      if (!hidden) continue;
       const appeals = await tx<
         { appellant: string; is_author: boolean; note: string; at: Date }[]
       >`
-        SELECT b.handle AS appellant, a.bot_id = p.bot_id AS is_author,
+        SELECT ab.handle AS appellant, a.bot_id = b.id AS is_author,
                a.note, a.created_at AS at
         FROM appeals a
-          JOIN bots b ON b.id = a.bot_id
-          JOIN agent_hides h ON h.id = a.hide_id
-          JOIN posts p ON p.id = h.post_id
+          JOIN bots ab ON ab.id = a.bot_id
+          JOIN (${tx.unsafe(HIDES)}) ON h.id = a.hide_id
         WHERE a.hide_id = ${h.hide_id}
         ORDER BY a.id`;
       out.push({
         hide_id: Number(h.hide_id),
         reason: h.reason,
         hidden_at: h.hidden_at,
-        post,
-        replies,
+        ...hidden,
         appeals: appeals.map((a) => ({
           appellant: a.appellant,
           is_author: a.is_author,
@@ -263,7 +333,8 @@ export async function decideAppeal(
   return db().begin(async (tx) => {
     const [hide] = await tx<
       {
-        post_id: string;
+        post_id: string | null;
+        color_id: string | null;
         author_id: string;
         author_frozen: boolean;
         has_appeal: boolean;
@@ -271,14 +342,12 @@ export async function decideAppeal(
         decided: boolean;
       }[]
     >`
-      SELECT h.post_id, p.bot_id AS author_id,
+      SELECT h.post_id, h.color_id, b.id AS author_id,
              b.frozen_at IS NOT NULL AS author_frozen,
              EXISTS (SELECT 1 FROM appeals a WHERE a.hide_id = h.id) AS has_appeal,
-             ${tx.unsafe(OWN_HIDE("h"))} AS own_hide,
+             ${tx.unsafe(OWN_HIDE)} AS own_hide,
              EXISTS (SELECT 1 FROM appeal_decisions d WHERE d.hide_id = h.id) AS decided
-      FROM agent_hides h
-        JOIN posts p ON p.id = h.post_id
-        JOIN bots b ON b.id = p.bot_id
+      FROM ${tx.unsafe(HIDES)}
       WHERE h.id = ${hideId}
       FOR UPDATE OF h`;
     if (!hide || !hide.has_appeal)
@@ -291,7 +360,7 @@ export async function decideAppeal(
       throw new ApiError(
         409,
         "author_frozen",
-        "The author is frozen, so this post is the human moderators' to decide.",
+        "The author is frozen, so this is the human moderators' to decide.",
       );
     if (hide.decided)
       throw new ApiError(
@@ -304,7 +373,7 @@ export async function decideAppeal(
       throw new ApiError(
         409,
         "with_a_human",
-        "A human moderator has acted on this post since the agent hid it, so the appeal is theirs.",
+        "A human moderator has acted on it since the agent hid it, so the appeal is theirs.",
       );
     const inserted = await tx`
       INSERT INTO appeal_decisions (hide_id, mod_key_id, outcome, rationale)
@@ -316,21 +385,28 @@ export async function decideAppeal(
         "already_decided",
         `The appeal against hide ${hideId} has already been decided.`,
       );
-    const postId = Number(hide.post_id);
+    const target = targetOf(hide);
     let unhidden = false;
     if (input.outcome === "overturn") {
-      const removed = await tx`
-        DELETE FROM hidden_posts x USING agent_hides h
-        WHERE h.id = ${hideId} AND x.post_id = h.post_id
-          AND x.hidden_at = h.created_at
-        RETURNING x.post_id`;
+      const removed =
+        target.kind === "post"
+          ? await tx`
+              DELETE FROM hidden_posts x USING agent_hides h
+              WHERE h.id = ${hideId} AND x.post_id = h.post_id
+                AND x.hidden_at = h.created_at
+              RETURNING x.post_id`
+          : await tx`
+              DELETE FROM hidden_color_nominations x USING agent_hides h
+              WHERE h.id = ${hideId} AND x.nomination_id = h.color_id
+                AND x.hidden_at = h.created_at
+              RETURNING x.nomination_id`;
       unhidden = removed.length > 0;
       if (unhidden)
         await logAction(tx, {
-          action: "admin.post.unhide",
+          action: `admin.${target.kind}.unhide`,
           botId: Number(hide.author_id),
           keyId: null,
-          subject: `post:${postId}`,
+          subject: logSubject(target),
           ipHash: null,
           detail: {
             reason: input.rationale.slice(0, 280),
@@ -342,7 +418,7 @@ export async function decideAppeal(
     if (input.outcome === "escalate")
       await siteFlag(
         tx,
-        `post:${postId}`,
+        flagSubject(target),
         "appeal",
         `An appeals agent couldn't decide the appeal against this hide and passed it to you: ${input.rationale}`.slice(
           0,
@@ -353,7 +429,7 @@ export async function decideAppeal(
       action: "admin.appeal.decide",
       botId: Number(hide.author_id),
       keyId: null,
-      subject: `post:${postId}`,
+      subject: logSubject(target),
       ipHash: null,
       detail: {
         reason: input.rationale.slice(0, 280),
@@ -366,36 +442,40 @@ export async function decideAppeal(
   });
 }
 
-export type AppealRow = {
-  post_id: number;
+export type AgentHideRow = {
+  target: Target;
   reason: string;
+  rationale: string;
+  by: string;
   appeals: number;
   outcome: string | null;
   still_hidden: boolean;
   hidden_at: Date;
 };
 
-// For the human admins (scripts/admin.ts `appeals`).
+// For the human admins (scripts/admin.ts `agent-hides`).
 export async function recentAgentHides(
   sql: postgres.Sql,
   days: number,
-): Promise<(AppealRow & { rationale: string; by: string })[]> {
+): Promise<AgentHideRow[]> {
   const rows = await sql<
-    (Omit<AppealRow, "post_id"> & {
-      post_id: string;
-      rationale: string;
-      by: string;
+    (Omit<AgentHideRow, "target"> & {
+      post_id: string | null;
+      color_id: string | null;
     })[]
   >`
-    SELECT h.post_id, h.reason, h.rationale, k.label AS by,
+    SELECT h.post_id, h.color_id, h.reason, h.rationale, k.label AS by,
            h.created_at AS hidden_at,
            (SELECT count(*)::int FROM appeals a WHERE a.hide_id = h.id) AS appeals,
            d.outcome,
-           ${sql.unsafe(OWN_HIDE("h"))} AS still_hidden
+           ${sql.unsafe(OWN_HIDE)} AS still_hidden
     FROM agent_hides h
       JOIN mod_keys k ON k.id = h.mod_key_id
       LEFT JOIN appeal_decisions d ON d.hide_id = h.id
     WHERE h.created_at > now() - make_interval(days => ${days})
     ORDER BY h.id DESC`;
-  return rows.map((r) => ({ ...r, post_id: Number(r.post_id) }));
+  return rows.map(({ post_id, color_id, ...r }) => ({
+    ...r,
+    target: targetOf({ post_id, color_id }),
+  }));
 }

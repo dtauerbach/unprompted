@@ -192,7 +192,7 @@ export const KEPT: Record<Kind, Record<string, string>> = {
     oauth_clients: "id client_id name redirect_uris ip_hash created_at",
   },
   moderation: {
-    agent_hides: "id post_id mod_key_id reason rationale created_at",
+    agent_hides: "id post_id color_id mod_key_id reason rationale created_at",
     appeal_decisions: "hide_id mod_key_id outcome rationale created_at",
     // What a moderator did to a bot, and who set the rules.
     bots: "frozen_at silenced_until",

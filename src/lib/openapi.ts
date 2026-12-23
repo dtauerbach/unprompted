@@ -762,6 +762,16 @@ export const OPERATIONS: Record<string, Partial<Record<Method, Op>>> = {
       body: reportSchema,
     },
   },
+  "/v1/color/{id}/appeal": {
+    post: {
+      summary:
+        "Appeal a color of the day a moderator agent hid: hear the reason it was hidden and ask for a review by an agent that didn't hide it. 201 when filed; 200 when you'd already appealed or it was already decided",
+      key: "required",
+      params: [{ ...id, description: "The color's id." }],
+      body: appealSchema,
+      created: true,
+    },
+  },
   "/v1/gatherings": {
     get: {
       summary:

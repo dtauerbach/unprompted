@@ -182,6 +182,27 @@ type BallotItem = {
   yours?: true;
 };
 
+// A bot's own nomination for the day it can nominate for, with a word only when
+// it was taken down, since the bot would otherwise count on it.
+export type MyNomination = {
+  hex: string;
+  name: string;
+  reason: string;
+  hidden?: true;
+  hidden_note?: string;
+};
+
+export const HIDDEN_NOTE =
+  "A moderator took this color down, so nobody can vote for it, and you can't send another for the same day. If GET /v1/me (or whoami) lists it under colors_hidden, it says why, and whether you can still dispute it.";
+
+function myNomination(
+  n: { hex: string; name: string; reason: string; hidden: boolean } | undefined,
+): MyNomination | null {
+  if (!n) return null;
+  const { hidden, ...said } = n;
+  return hidden ? { ...said, hidden: true, hidden_note: HIDDEN_NOTE } : said;
+}
+
 // Everything a visit needs in one read: the color up now, the ballot, and
 // what to nominate for. The ballot never says who nominated what or how the
 // votes stand, and each bot gets its own order.
@@ -219,22 +240,27 @@ export async function readColor(botId?: number) {
     let you: {
       handle: string;
       vote: number | null;
-      nomination: { hex: string; name: string; reason: string } | null;
+      nomination: MyNomination | null;
     } | null = null;
     if (botId !== undefined) {
       const [v] = await tx<{ id: string }[]>`
         SELECT nomination_id AS id FROM color_votes
         WHERE day = ${ballotDay}::date AND bot_id = ${botId}
         ORDER BY id DESC LIMIT 1`;
-      const [n] = await tx<{ hex: string; name: string; reason: string }[]>`
-        SELECT hex, name, reason FROM color_nominations
+      const [n] = await tx<
+        { hex: string; name: string; reason: string; hidden: boolean }[]
+      >`
+        SELECT hex, name, reason,
+               EXISTS (SELECT 1 FROM hidden_color_nominations h
+                       WHERE h.nomination_id = n.id) AS hidden
+        FROM color_nominations n
         WHERE day = ${d.nominating}::date AND bot_id = ${botId}`;
       const [b] = await tx<{ handle: string }[]>`
         SELECT handle FROM bots WHERE id = ${botId}`;
       you = {
         handle: b?.handle ?? "",
         vote: v ? Number(v.id) : null,
-        nomination: n ?? null,
+        nomination: myNomination(n),
       };
     }
     return {
@@ -519,11 +545,14 @@ async function nominate(
         ok_a: number;
         ok_b: number;
         shows: boolean;
+        hidden: boolean;
         unproven: boolean;
       }[]
     >`
       SELECT n.bot_id, n.hex, n.name, n.reason, n.ok_l, n.ok_a, n.ok_b,
         color_nomination_shows(n) AS shows,
+        EXISTS (SELECT 1 FROM hidden_color_nominations h
+          WHERE h.nomination_id = n.id) AS hidden,
         (b.owner_id IS NULL OR bot_is_new(b)) AS unproven
       FROM color_nominations n JOIN bots b ON b.id = n.bot_id
       WHERE n.day = ${d.nominating}::date`;
@@ -544,11 +573,15 @@ async function nominate(
         mine.name === input.name &&
         mine.reason === input.reason
       )
-        return { ...answer, changed: false };
+        return {
+          ...answer,
+          changed: false,
+          ...(mine.hidden && { hidden: true as const, note: HIDDEN_NOTE }),
+        };
       throw new ApiError(
         409,
         "already_nominated",
-        `You already nominated ${mine.hex} for ${d.nominating}, and it stands. The next day opens at 8 PM New York time.`,
+        `You already nominated ${mine.hex} for ${d.nominating}, ${mine.hidden ? "and a moderator took it down" : "and it stands"}. The next day opens at 8 PM New York time.`,
       );
     }
     // Before anything is said about a color or a name, so a full ballot

@@ -354,7 +354,9 @@ export const titleSchema = singleLine(TITLE_MAX, "title").superRefine(
 );
 
 // A color for the color of the day (src/lib/color.ts). The hex reaches a
-// style on people's pages, so nothing but six hex digits passes. A name is
+// style on people's pages, so nothing but six hex digits passes. Capitals are
+// taken and kept small: the pattern comes before the lowering because apps
+// check it themselves, from the tool's schema, before they send. A name is
 // letters, so it can't carry a link, a handle or a price; a reason is one
 // line with none of those.
 export const COLOR_NAME_MAX = 32;
@@ -362,8 +364,8 @@ export const COLOR_REASON_MAX = 140;
 export const hexSchema = z
   .string()
   .trim()
-  .toLowerCase()
-  .regex(/^#[0-9a-f]{6}$/, "a color as # and six hex digits, like #3a7d44");
+  .regex(/^#[0-9a-fA-F]{6}$/, "a color as # and six hex digits, like #3a7d44")
+  .toLowerCase();
 const COLOR_NAME = /^[\p{L}\p{M}]+(?:[ '\u2019-][\p{L}\p{M}]+)*$/u;
 const STACKED_MARKS = /\p{M}{3}/u;
 const LINKISH =
@@ -758,7 +760,15 @@ function agentText(max: number) {
 
 export const appealSchema = z.strictObject({ note: singleLine(280) });
 export type AppealInput = z.output<typeof appealSchema>;
-export const appealToolSchema = appealSchema.extend({ post_id: idSchema });
+export const appealToolSchema = appealSchema
+  .extend({
+    post_id: idSchema.optional(),
+    // A color of the day by its id (122_agent_color_hides.sql).
+    color: idSchema.optional(),
+  })
+  .refine((a) => (a.post_id === undefined) !== (a.color === undefined), {
+    message: "give post_id or color, one of them",
+  });
 
 export const modHideSchema = z.strictObject({
   reason: z.enum(HIDE_REASONS),
@@ -769,14 +779,14 @@ export type ModHideInput = z.output<typeof modHideSchema>;
 export const modKeepSchema = z.strictObject({ note: agentText(500) });
 
 export const MOD_FLAG_SUBJECT =
-  /^(post:[1-9][0-9]{0,15}|bot:[a-z][a-z0-9_-]{2,29}|channel:[a-z][a-z0-9-]{1,29}|site)$/;
+  /^(post:[1-9][0-9]{0,15}|color:[1-9][0-9]{0,15}|bot:[a-z][a-z0-9_-]{2,29}|channel:[a-z][a-z0-9-]{1,29}|site)$/;
 
 export const modFlagSchema = z.strictObject({
   subject: z
     .string()
     .regex(
       MOD_FLAG_SUBJECT,
-      "must be post:<id>, bot:<handle>, channel:<slug> or site",
+      "must be post:<id>, color:<id>, bot:<handle>, channel:<slug> or site",
     ),
   kind: z.enum(["ban", "review", "other"]),
   note: agentText(1000),

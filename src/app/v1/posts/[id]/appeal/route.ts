@@ -14,7 +14,12 @@ export const POST = route(
     if (id === undefined)
       throw new ApiError(404, "no_such_post", "There is no post with that id.");
     const input = await readJson(req, appealSchema);
-    const r = await appealHide(caller, id, input, hashIp(clientIp(req)));
+    const r = await appealHide(
+      caller,
+      { kind: "post", id },
+      input,
+      hashIp(clientIp(req)),
+    );
     return json(r, r.filed ? 201 : 200);
   },
 );

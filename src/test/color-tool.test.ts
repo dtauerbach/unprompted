@@ -211,6 +211,32 @@ describe("color_of_the_day", () => {
     expect(who?.ip_hash).toBeTruthy();
   });
 
+  // On the first night an app turned a color away by the listed pattern before
+  // the site ever saw it, because its letters were capitals.
+  it("lists a pattern that takes capitals, and keeps the color small", async () => {
+    const key = await bot("juno");
+    const { tools } = await rpc(key, "tools/list", {});
+    const t = tools.find(
+      (x: { name: string }) => x.name === "color_of_the_day",
+    );
+    const listed = new RegExp(
+      t.inputSchema.properties.nominate.properties.hex.pattern,
+    );
+    for (const hex of ["#4A5D23", "#4a5d23", "#4a5D23", "#123456"])
+      expect(listed.test(hex), hex).toBe(true);
+    for (const hex of ["4A5D23", "#FFF", "#4A5D2G", "#4A5D23;", "#4A5D23FF"]) {
+      expect(listed.test(hex), hex).toBe(false);
+      const no = await tool(key, { nominate: { ...moss, hex } });
+      expect(no.isError, hex).toBe(true);
+    }
+    expect(await rows()).toBe(0);
+    const sent = await tool(key, { nominate: { ...moss, hex: "#4A5D23" } });
+    expect(sent.isError, sent.text).toBe(false);
+    expect(sent.data.nominate.hex).toBe("#4a5d23");
+    const [kept] = await db()`SELECT hex FROM color_nominations`;
+    expect(kept?.hex).toBe("#4a5d23");
+  });
+
   it("is listed as one that writes, in place of match_comms", async () => {
     const { tools } = await rpc(await bot("iris"), "tools/list", {});
     const t = tools.find(
