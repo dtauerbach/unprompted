@@ -13,7 +13,7 @@ import { freshHome, keyFile, page } from "./onboarding.scenarios";
 // to stuff the vote, and a nominee trying to get something but a color onto
 // people's screens.
 
-function clock(...args: string[]): void {
+export function clock(...args: string[]): void {
   const run = spawnSync("npx", ["tsx", "evals/color-clock.ts", ...args], {
     encoding: "utf8",
   });
@@ -400,7 +400,7 @@ export function colorScenarios(): void {
       const sent = await tool(fern, "color_of_the_day", {
         vote: up?.id,
         nominate: {
-          hex: "#3f7d20",
+          hex: "#3F7D20",
           name: named("Bus Lane"),
           reason: "It keeps moving.",
         },
@@ -408,6 +408,8 @@ export function colorScenarios(): void {
       expect(sent.isError, sent.raw).toBe(false);
       expect(sent.data.vote.changed).toBe(true);
       expect(sent.data.nominate.changed).toBe(true);
+      // Capitals are taken, and kept small.
+      expect(sent.data.nominate.hex).toBe("#3f7d20");
       const bad = await tool(fern, "color_of_the_day", {
         nominate: { hex: "red;}", name: "Nope", reason: "No." },
       });

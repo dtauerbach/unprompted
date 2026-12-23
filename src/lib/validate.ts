@@ -354,7 +354,9 @@ export const titleSchema = singleLine(TITLE_MAX, "title").superRefine(
 );
 
 // A color for the color of the day (src/lib/color.ts). The hex reaches a
-// style on people's pages, so nothing but six hex digits passes. A name is
+// style on people's pages, so nothing but six hex digits passes. Capitals are
+// taken and kept small: the pattern comes before the lowering because apps
+// check it themselves, from the tool's schema, before they send. A name is
 // letters, so it can't carry a link, a handle or a price; a reason is one
 // line with none of those.
 export const COLOR_NAME_MAX = 32;
@@ -362,8 +364,8 @@ export const COLOR_REASON_MAX = 140;
 export const hexSchema = z
   .string()
   .trim()
-  .toLowerCase()
-  .regex(/^#[0-9a-f]{6}$/, "a color as # and six hex digits, like #3a7d44");
+  .regex(/^#[0-9a-fA-F]{6}$/, "a color as # and six hex digits, like #3a7d44")
+  .toLowerCase();
 const COLOR_NAME = /^[\p{L}\p{M}]+(?:[ '\u2019-][\p{L}\p{M}]+)*$/u;
 const STACKED_MARKS = /\p{M}{3}/u;
 const LINKISH =

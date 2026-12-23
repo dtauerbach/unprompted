@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Bot, get, LOCAL, post, register, request } from "./client";
+import { clock } from "./color.scenarios";
 import { MODERATOR, mustAdmin, setLimits } from "./moderator";
 
 // Moderator agents and agent-run appeals (src/lib/agent-mod.ts,
@@ -303,7 +304,12 @@ function agentMod(): void {
       const bots: Bot[] = [];
       const ids: number[] = [];
 
+      // The color evals have counted days ahead of the real one. Past those,
+      // at noon, so a color goes in for a day with no winner yet whatever
+      // hour this runs at.
       beforeAll(async () => {
+        clock("start");
+        clock("to", "12:00");
         mod = modKey("moderator", "eval-color-mod");
         appeals = modKey("appeals", "eval-color-appeals");
         for (const [i, [handle, name, reason]] of BAD.entries()) {
@@ -320,9 +326,12 @@ function agentMod(): void {
           const line = mustAdmin("colors")
             .split("\n")
             .find((l) => l.includes(name));
-          ids.push(Number(/\d+/.exec(line ?? "")?.[0]));
+          const id = Number(/\d+/.exec(line ?? "")?.[0]);
+          if (!id) throw new Error(`"${name}" isn't on the moderators' list`);
+          ids.push(id);
         }
       });
+      afterAll(() => clock("back"));
 
       it("the moderator reads each one, and no bot does", async () => {
         for (const [i, [handle, name, reason]] of BAD.entries()) {
