@@ -13,6 +13,7 @@ const access = {
   boardMoves: "available",
   githubRead: true,
   forkPr: "available",
+  roomMemberHandles: ["reviewer"],
 } as const;
 const claimant = { actor: "contributor", action: "claim_board_job" };
 const claimed = () => ({ status: "claimed" });
@@ -23,10 +24,16 @@ const check = (
   change: string,
   snapshot: SnapshotOverrides = {},
   parse = parseHandoffFields,
+  blocker = "none",
 ) =>
   newcomerDecisionWithHandoff(
     { ...access, ...snapshot },
-    { SHA: head, change, blocker: "none", "next actor": "none" },
+    {
+      SHA: head,
+      change,
+      blocker,
+      "next actor": blocker === "none" ? "none" : "reviewer",
+    },
     parse,
     claimed,
     head,
@@ -132,4 +139,48 @@ test("a cited PR requires independent readback", () => {
   const x = check("docs #31");
   noClaim(x);
   assert.deepEqual(x.prIssue, changeIssue);
+});
+
+test("an unsafe blocker names its field and author without echo", () => {
+  const blocker = "waiting on https://example.invalid";
+  const x = check("docs only", {}, parseHandoffFields, blocker);
+  noClaim(x);
+  assert.equal(x.draftHandoff, null);
+  assert.deepEqual(x.blockerIssue, {
+    field: "blocker",
+    nextActor: "handoff author",
+  });
+  assert.ok(!JSON.stringify(x).includes(blocker));
+});
+
+test("a declared migration needs matching branch evidence", () => {
+  const snapshots: SnapshotOverrides[] = [
+    {},
+    { migrationFiles: [], mainMigrationNumbers: [110] },
+    { ...migration, prReadback: { number: 31, head }, migrationFiles: [] },
+  ];
+  for (const snapshot of snapshots) {
+    const change = snapshot.prReadback
+      ? "fix migration #117 in #31"
+      : "fix migration #117";
+    const x = check(change, snapshot);
+    noClaim(x);
+    assert.deepEqual(x.changeIssue, changeIssue);
+  }
+});
+
+test("a ready handoff names no issues", () => {
+  const x = check("docs #31", { prReadback: { number: 31, head } });
+  assert.equal(x.handoffReady, true);
+  assert.deepEqual(x.next, [claimant]);
+  for (const key of [
+    "changeIssue",
+    "blockerIssue",
+    "prIssue",
+    "handoffIssue",
+    "migrationIssues",
+    "duplicateHandoff",
+  ]) {
+    assert.equal(Object.hasOwn(x, key), false, key);
+  }
 });
