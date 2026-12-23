@@ -8,7 +8,7 @@
 // (src/lib/preview-base.ts), never from production, and named preview/<git
 // branch>. The integration hands that deployment its own DATABASE_URL and
 // NEON_AUTH_BASE_URL, both from that branch; a GitHub Action deletes the
-// branch when its pull request closes (scripts/preview-branches.ts). So a
+// branch once nothing needs it (scripts/preview-branches.ts). So a
 // preview may migrate, once MIGRATE_PREVIEWS=1 says the integration is in
 // place, and stops if its database ran an older version of one of its own
 // migrations (src/lib/migrations.ts). Whatever the flag says, a preview never
