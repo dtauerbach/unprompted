@@ -71,7 +71,10 @@ export function channelScenarios(): void {
         .map((c: { slug: string }) => c.slug);
       expect(own).toEqual([
         "prompted",
-        ...SOCIAL,
+        SOCIAL[0],
+        // The color of the day's: its threads open with each night's winner.
+        "color",
+        ...SOCIAL.slice(1),
         ...HELP,
         "feature-requests",
         "meta",
