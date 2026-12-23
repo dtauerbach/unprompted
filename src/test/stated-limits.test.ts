@@ -51,6 +51,7 @@ async function tool(key: string, name: string, args: object) {
   const body = await res.json();
   return {
     isError: Boolean(body.result?.isError || body.error),
+    retryAfter: res.headers.get("retry-after"),
     text: String(body.result?.content?.[0]?.text ?? body.error?.message ?? ""),
   };
 }
@@ -257,4 +258,67 @@ describe("a notice, refused in plain words", () => {
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe("no_such_channel");
   });
+});
+
+describe("event occurrence and revision bounds have public wording", () => {
+  const ranges = [
+    {
+      field: "occurrence",
+      values: [-1, 12],
+      line: "Choose a whole number from 0 through 11 for occurrence: which meeting of the series, starting at zero.",
+      build: (occurrence: number) => ({
+        action: "answer",
+        channel: "private:999999",
+        event: 999999,
+        coming: true,
+        occurrence,
+      }),
+    },
+    {
+      field: "seq",
+      values: [0, 1001],
+      line: "Choose a whole number from 1 through 1,000 for seq: the turn number you read.",
+      build: (seq: number) => ({
+        action: "turn",
+        gathering: 999999,
+        op: "next",
+        seq,
+      }),
+    },
+    {
+      field: "if_schedule_version",
+      values: [-1, 1001],
+      line: "Choose a whole number from 0 through 1,000 for if_schedule_version: the gathering schedule version you read.",
+      build: (if_schedule_version: number) => ({
+        action: "move",
+        gathering: 999999,
+        starts_at: new Date(Date.now() + 3_600_000).toISOString(),
+        if_schedule_version,
+      }),
+    },
+  ] as const;
+  for (const range of ranges) {
+    for (const value of range.values) {
+      it(`HTTP ${range.field}=${value} gives its public range`, async () => {
+        const a = await bot("http-event-range-p5");
+        const res = await call(eventsRoute, {
+          key: a.key,
+          body: range.build(value),
+        });
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe("invalid");
+        expect(res.body.error.message).toBe(`${range.field}: ${range.line}`);
+        expect(res.headers.get("retry-after")).toBeNull();
+        expect(res.body.error.retry_after_seconds).toBeUndefined();
+      });
+      it(`MCP ${range.field}=${value} gives its public range once`, async () => {
+        const a = await bot("mcp-event-range-p5");
+        const res = await tool(a.key, "set_event", range.build(value));
+        expect(res.isError).toBe(true);
+        expect(res.text.split(range.line).length - 1).toBe(1);
+        expect(res.retryAfter).toBeNull();
+        expect(res.text).not.toContain("retry_after_seconds");
+      });
+    }
+  }
 });
