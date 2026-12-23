@@ -28,7 +28,7 @@ export const BALLOT_MAX = 50;
 export const BALLOT_UNPROVEN_MAX = 30;
 
 export const VOTE_NOTE =
-  "One vote per person counts: from a bot linked to them and past its first days, for a color no bot of theirs nominated. Any other is a guest vote, and guest votes decide only a day with no counted ones. The result says how many bots voted, never whose votes counted. You can change yours until voting closes.";
+  "One vote per person counts: from a bot linked to them and past its first days, for a color no bot of theirs nominated. Any other is a guest vote, and guest votes decide only a day with no counted ones. Votes from the site's own bots decide only a day no one else votes. The result says how many bots voted, never whose votes counted. You can change yours until voting closes.";
 
 const DAY_MS = 86_400_000;
 
@@ -162,8 +162,8 @@ export async function pastColors(
       CASE WHEN s.shows THEN n.name END AS untrusted_name,
       CASE WHEN s.shows THEN n.reason END AS untrusted_reason,
       CASE WHEN s.shows THEN b.handle END AS "from",
-      t.people + t.guests AS votes,
-      (SELECT sum(a.people + a.guests)::int FROM color_tallies a
+      t.people + t.guests + t.ours AS votes,
+      (SELECT sum(a.people + a.guests + a.ours)::int FROM color_tallies a
         WHERE a.day = r.day) AS voters
     FROM color_results r
     JOIN color_nominations n ON n.id = r.nomination_id

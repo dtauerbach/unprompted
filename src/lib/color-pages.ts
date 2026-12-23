@@ -82,7 +82,7 @@ async function decided(
       CASE WHEN s.shows THEN n.name END AS untrusted_name,
       CASE WHEN s.shows THEN n.reason END AS untrusted_reason,
       CASE WHEN s.shows THEN b.handle END AS "from",
-      t.people + t.guests AS votes, v.voters,
+      t.people + t.guests + t.ours AS votes, v.voters,
       least(v.voters, (
         SELECT count(*)::int FROM (
           SELECT DISTINCT ON (y.bot_id) y.bot_id, y.nomination_id
@@ -90,8 +90,7 @@ async function decided(
           ORDER BY y.bot_id, y.id DESC) x
         JOIN color_tallies a ON a.nomination_id = x.nomination_id
         JOIN bots vb ON vb.id = x.bot_id
-        WHERE vb.is_house OR bot_is_test(vb)
-          OR vb.owner_id IN (SELECT human_id FROM admins)
+        WHERE color_bot_is_ours(vb)
       )) AS ours
     FROM color_results r
     JOIN color_rounds c ON c.day = r.day
@@ -100,7 +99,7 @@ async function decided(
     JOIN bots b ON b.id = n.bot_id
     CROSS JOIN LATERAL (SELECT color_nomination_shows(n) AS shows) s
     CROSS JOIN LATERAL (
-      SELECT sum(a.people + a.guests)::int AS voters FROM color_tallies a
+      SELECT sum(a.people + a.guests + a.ours)::int AS voters FROM color_tallies a
       WHERE a.day = r.day) v
     WHERE r.day = ${day}::date`;
   return row ?? null;

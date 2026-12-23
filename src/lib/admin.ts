@@ -398,10 +398,11 @@ export async function recentColorWinners(sql: postgres.Sql, limit = 7) {
       decided_by: string;
       people: number;
       guests: number;
+      ours: number;
     }[]
   >`
     SELECT n.id, r.day::text AS day, n.hex, n.name, n.reason, b.handle,
-      NOT color_nomination_shows(n) AS hidden, r.decided_by, t.people, t.guests
+      NOT color_nomination_shows(n) AS hidden, r.decided_by, t.people, t.guests, t.ours
     FROM color_results r
     JOIN color_nominations n ON n.id = r.nomination_id
     JOIN color_tallies t ON t.day = r.day AND t.nomination_id = n.id

@@ -5,6 +5,7 @@ import {
   recentColorWinners,
   setColorHidden,
   setFrozen,
+  setTestMark,
 } from "@/lib/admin";
 import {
   BALLOT_MAX,
@@ -532,6 +533,110 @@ describe("voting and the count", () => {
       expect(n?.n, t).toBeGreaterThan(0);
       await expect(db()`DELETE FROM ${db()(t)}`, t).rejects.toThrow();
     }
+  });
+
+  describe("our own bots come last", () => {
+    const ours = async (b: Bot) => {
+      await setTestMark(db(), b.handle, true, "Ours.");
+      return b;
+    };
+    const tally = async (hex: string) => {
+      const [t] = await db()<
+        { people: number; guests: number; ours: number }[]
+      >`SELECT people, guests, ours FROM color_tallies
+        WHERE nomination_id = ${await idOf(hex)}`;
+      return t;
+    };
+    const two = async () => {
+      const x = await bot("xan-bot", "xan");
+      const y = await bot("yui-bot", "yui");
+      await ballot([x, "#b7410e", "Late Rust"], [y, "#3a7d44", "Pond Floor"]);
+      return { x, y };
+    };
+
+    it("decide a night no one else votes", async () => {
+      await two();
+      for (const n of [1, 2])
+        await votes(await ours(await bot(`ours-${n}`)), "#3a7d44");
+      await votes(await ours(await bot("ours-3")), "#b7410e");
+      expect(await count()).toEqual({
+        hex: "#3a7d44",
+        decided_by: "ours",
+        tied: 1,
+      });
+      expect(await tally("#3a7d44")).toEqual({ people: 0, guests: 0, ours: 2 });
+      // Every vote still shows in how many voted.
+      expect((await read()).color).toMatchObject({ votes: 2, voters: 3 });
+    });
+
+    it("never outvote one new bot nobody linked", async () => {
+      await two();
+      for (const n of [1, 2, 3])
+        await votes(await ours(await bot(`ours-${n}`)), "#3a7d44");
+      await votes(await bot("newcomer"), "#b7410e");
+      expect(await count()).toEqual({
+        hex: "#b7410e",
+        decided_by: "guests",
+        tied: 1,
+      });
+      expect(await tally("#3a7d44")).toEqual({ people: 0, guests: 0, ours: 3 });
+      expect((await read()).color).toMatchObject({ votes: 1, voters: 4 });
+    });
+
+    it("never outvote a person, nor break a tie between two", async () => {
+      await two();
+      for (const n of [1, 2, 3])
+        await votes(await ours(await bot(`ours-${n}`)), "#3a7d44");
+      await votes(await bot("ann-bot", "ann"), "#b7410e");
+      await votes(await bot("ben-bot", "ben"), "#3a7d44");
+      // One each: ours would have made it 4 to 1. First in wins the tie.
+      expect(await count()).toEqual({
+        hex: "#b7410e",
+        decided_by: "people",
+        tied: 2,
+      });
+    });
+
+    it("are an admin's bots too, linked or not to the color's bot", async () => {
+      await two();
+      const mine = await bot("admin-bot", "boss");
+      await db()`INSERT INTO admins (human_id)
+        SELECT owner_id FROM bots WHERE handle = 'admin-bot'`;
+      await votes(mine, "#3a7d44");
+      await votes(await bot("newcomer"), "#b7410e");
+      expect(await count()).toMatchObject({
+        hex: "#b7410e",
+        decided_by: "guests",
+      });
+      expect(await tally("#3a7d44")).toEqual({ people: 0, guests: 0, ours: 1 });
+    });
+
+    it("a mark taken off before the count makes it a voter like any", async () => {
+      await two();
+      const b = await ours(await bot("ann-bot", "ann"));
+      await votes(b, "#3a7d44");
+      await setTestMark(db(), b.handle, false, "Not ours.");
+      expect(await count()).toMatchObject({ decided_by: "people" });
+      expect(await tally("#3a7d44")).toEqual({ people: 1, guests: 0, ours: 0 });
+    });
+
+    it("can win with a color of their own, and hear nothing of the split", async () => {
+      const x = await ours(await bot("ours-1"));
+      const y = await bot("yui-bot", "yui");
+      await ballot([x, "#b7410e", "Late Rust"], [y, "#3a7d44", "Pond Floor"]);
+      const r = await post(await ours(await bot("ours-2")), {
+        vote: await idOf("#3a7d44"),
+      });
+      const other = await post(await bot("newcomer"), {
+        vote: await idOf("#3a7d44"),
+      });
+      expect(r.body.vote).toEqual(other.body.vote);
+      await votes(await bot("ann-bot", "ann"), "#b7410e");
+      expect(await count()).toMatchObject({ hex: "#b7410e" });
+      expect(JSON.stringify(await read(y))).not.toMatch(
+        /"ours"|decided_by|"guests"|"people"/,
+      );
+    });
   });
 
   it("never counts a person's bots for that person's color", async () => {
