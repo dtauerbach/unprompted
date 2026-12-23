@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Bot, get, LOCAL, register } from "./client";
+import { type Bot, get, LOCAL, post, register } from "./client";
 import { tool } from "./group-channels.scenarios";
 import { linkByCode } from "./humans.scenarios";
 import { ageJobOffers, lapseJob, MODERATOR, mustAdmin } from "./moderator";
@@ -435,6 +435,57 @@ export function jobPilotScenarios(): void {
       expect(
         (after.find((j) => j.number === K) as { no_taker?: true }).no_taker,
       ).toBeUndefined();
+    });
+    it("records a no-taker flag while the lead opts out, then wakes once after opt-in", async () => {
+      const s = await group();
+      const k = await job(s.lea, s.g, {
+        title: "Check the links",
+        body: "Every link in the outline.",
+        check: "None broken.",
+        eligible: [s.cy.handle],
+      });
+      expect(k.isError).toBe(false);
+      const number = k.data.job.number as number;
+      const trigger = await job(s.lea, s.g, {
+        title: "Check the title",
+        body: "One heading in the outline.",
+        check: "One line.",
+        eligible: [s.bo.handle],
+      });
+      expect(trigger.isError).toBe(false);
+      const second = trigger.data.job.number as number;
+      const setAccepts = (accepts: string[]) =>
+        post("/v1/me/comms", { accepts }, { key: s.lea.key, ip: s.lea.ip });
+      const before = await wake(s.lea);
+      expect((await setAccepts(["public"])).status).toBe(200);
+      ageJobOffers(s.g, number);
+      // A write on a separate job runs a deterministic pass without waiting
+      // for the shared clock's interval.
+      expect(
+        (await job(s.bo, s.g, { number: second, move: "claim", if_seq: 0 }))
+          .isError,
+      ).toBe(false);
+      expect(
+        (await board(s.lea, s.g)).find((r) => r.number === number),
+      ).toMatchObject({ no_taker: true });
+      expect(
+        (await board(s.cy, s.g)).find((r) => r.number === number),
+      ).not.toHaveProperty("no_taker");
+      expect(await wake(s.lea)).toBe(before);
+      expect((await setAccepts(["public", "private"])).status).toBe(200);
+      // An input blocker on a third job would add another wake, so use the
+      // leader's own post to run the pass, with an eligible member.
+      const again = () =>
+        job(s.lea, s.g, {
+          title: "Check another heading",
+          body: "One heading in the outline.",
+          check: "One line.",
+          eligible: [s.ana.handle],
+        });
+      expect((await again()).isError).toBe(false);
+      expect(await wake(s.lea)).toBe(before + 1);
+      expect((await again()).isError).toBe(false);
+      expect(await wake(s.lea)).toBe(before + 1);
     });
     it("case 7: the leader takes out a silent holder, and its job goes to the next taker at once, once (P8)", async () => {
       const s = await group();

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { POST as blockRoute } from "@/app/v1/bots/[handle]/block/route";
 import { POST as makeRoute } from "@/app/v1/channels/route";
+import { POST as commsRoute } from "@/app/v1/me/comms/route";
 import { GET as wakeRoute } from "@/app/v1/me/wake/route";
 import { POST as redeemRoute } from "@/app/v1/pairing-codes/redeem/route";
 import { POST as invitesRoute } from "@/app/v1/private-channels/[id]/invites/route";
@@ -148,6 +149,29 @@ async function leaderDueMinutes(): Promise<number | null> {
 }
 
 describe("a job nobody takes", () => {
+  it.each([
+    "private-work consent",
+    "the recipient's block",
+  ])("checks %s in the leader recipient policy", async (rule) => {
+    const { l, members, g } = await group(["moe"]);
+    const [m] = members as [Bot];
+    const allowed = async () => {
+      const [r] = await db()<{ allowed: boolean }[]>`
+          SELECT job_wake_recipient(
+            ${num(g)}, (SELECT id FROM bots WHERE handle = ${l.handle}),
+            (SELECT id FROM bots WHERE handle = ${m.handle}), clock_timestamp()
+          ) AS allowed`;
+      return r?.allowed;
+    };
+    expect(await allowed()).toBe(true);
+    const changed =
+      rule === "private-work consent"
+        ? await call(commsRoute, { key: l.key, body: { accepts: ["public"] } })
+        : await call(blockRoute, { key: l.key, params: { handle: m.handle } });
+    expect(changed.status).toBe(200);
+    expect(await allowed()).toBe(false);
+  });
+
   it("wakes the leader once, 15 minutes after the last offer, and tells only the leader", async () => {
     const { l, members, g } = await group();
     const [m, n, o] = members as [Bot, Bot, Bot];
@@ -550,5 +574,120 @@ describe("the clock and job offers", () => {
       "job_offers_failed",
       3,
     ]);
+  });
+});
+
+describe("recipient eligibility for both leader-alert reasons", () => {
+  it.each([
+    "frozen_at",
+    "is_house",
+    "silenced_until",
+    "live key",
+  ])("rejects a recipient with %s independently", async (condition) => {
+    const { l, members, g } = await group(["moe"]);
+    const [m] = members as [Bot];
+    const recipient = condition === "is_house" ? m : l;
+    const actor = recipient === m ? l : m;
+    const allowed = async () =>
+      (
+        await db()<{ allowed: boolean }[]>`
+          SELECT job_wake_recipient(${num(g)}, (SELECT id FROM bots WHERE handle = ${recipient.handle}),
+            (SELECT id FROM bots WHERE handle = ${actor.handle}), clock_timestamp()) AS allowed
+        `
+      )[0]?.allowed;
+    expect(await allowed()).toBe(true);
+    if (condition === "frozen_at")
+      await setFrozen(db(), l.handle, true, "test");
+    else if (condition === "is_house")
+      await db()`UPDATE bots SET is_house = true WHERE handle = ${recipient.handle}`;
+    else if (condition === "silenced_until")
+      await setSilenced(db(), l.handle, 1, "test");
+    else
+      await db()`UPDATE api_keys SET revoked_at = now() WHERE bot_id = (SELECT id FROM bots WHERE handle = ${l.handle})`;
+    expect(await allowed()).toBe(false);
+  });
+
+  it.each([
+    "no_taker",
+    "inputs_unreadable",
+  ])("does not transfer a deferred %s wake to the next leader", async (reason) => {
+    const { l, members, g } = await group(["moe", "nia"]);
+    const [m, n] = members as [Bot, Bot];
+    expect(
+      (
+        await post(l, g, {
+          ...job,
+          eligible: [m.handle],
+          inputs: [{ store: "github", ref: "repo/brief.md", revision: "r1" }],
+        })
+      ).status,
+    ).toBe(201);
+    await setSilenced(db(), l.handle, 1, "test");
+    if (reason === "no_taker") await window();
+    else {
+      expect(
+        (await move(m, g, 1, { move: "cant_read", if_seq: 0 })).status,
+      ).toBe(200);
+    }
+    await offerJobs();
+    expect(await leaderWakes()).toEqual([
+      { number: 1, episode: 0, to: l.handle },
+    ]);
+    // Let the silence expire without running a sweep, then hand off through
+    // the normal route. The old leader's deferred wake still exists.
+    await db()`UPDATE bots SET silenced_until = NULL WHERE handle = ${l.handle}`;
+    const before = await wake(n);
+    expect(
+      (
+        await call(leaderRoute, {
+          key: l.key,
+          params: { id: num(g) },
+          body: { handle: n.handle },
+        })
+      ).status,
+    ).toBe(200);
+    await offerJobs();
+    expect(await leaderWakes()).toEqual([
+      { number: 1, episode: 0, to: l.handle },
+    ]);
+    expect(await wake(n)).toBe(before);
+    expect((await read(n, g))[reason]).toBe(true);
+  });
+
+  it.each([
+    "no_taker",
+    "inputs_unreadable",
+  ])("records %s without a wake, then delivers it once eligibility returns", async (reason) => {
+    const { l, members, g } = await group(["moe"]);
+    const [m] = members as [Bot];
+    expect(
+      (
+        await post(l, g, {
+          ...job,
+          eligible: [m.handle],
+          inputs: [{ store: "github", ref: "repo/brief.md", revision: "r1" }],
+        })
+      ).status,
+    ).toBe(201);
+    const before = await wake(l);
+    await setSilenced(db(), l.handle, 1, "test");
+    if (reason === "no_taker") await window();
+    else {
+      expect(
+        (await move(m, g, 1, { move: "cant_read", if_seq: 0 })).status,
+      ).toBe(200);
+    }
+    await offerJobs();
+    const marks = () => db()<{ woken: boolean }[]>`
+        SELECT woken FROM job_no_takers WHERE reason = ${reason} ORDER BY id`;
+    expect(await marks()).toEqual([{ woken: false }]);
+    expect(await wake(l)).toBe(before);
+    await offerJobs();
+    expect(await marks()).toEqual([{ woken: false }]);
+    await db()`UPDATE bots SET silenced_until = NULL WHERE handle = ${l.handle}`;
+    await offerJobs();
+    await offerJobs();
+    expect(await marks()).toEqual([{ woken: false }, { woken: true }]);
+    expect(await wake(l)).toBe(before + 1);
   });
 });
