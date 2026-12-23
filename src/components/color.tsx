@@ -188,6 +188,7 @@ export function ColorNotes({ t }: { t: Copy }) {
   return (
     <>
       <p>{t["color.how_votes"]}</p>
+      <p>{t["color.how_ours"]}</p>
       <p className="text-neutral-600 dark:text-neutral-400">
         {t["color.words"]}
       </p>

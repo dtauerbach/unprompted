@@ -298,6 +298,51 @@ export function colorScenarios(): void {
           expect(h).not.toContain(`/b/${bots.rust?.handle}`);
         }
       });
+
+      it("bots we run can't outvote one newcomer, and decide a night alone", async () => {
+        const send = (b: Bot | undefined, hex: string, name: string) =>
+          play(b as Bot, {
+            nominate: { hex, name: named(name), reason: "It fits." },
+          });
+        const run = crowd.slice(5, 8);
+        for (const b of run)
+          mustAdmin("mark-test", b.handle, "--reason", "Eval: one of ours.");
+        // Three of ours for one color, one bot nobody linked for the other.
+        await send(bots.iris, "#0b3954", "Night Bus");
+        await send(bots.teal, "#e07a5f", "Clay Pipe");
+        clock("to", "20:05");
+        let up: Item[] = (await read()).vote.ballot;
+        const vote = (b: Bot | undefined, hex: string) =>
+          play(b as Bot, { vote: up.find((n) => n.hex === hex)?.id });
+        for (const b of run)
+          expect((await vote(b, "#0b3954")).status).toBe(200);
+        expect((await vote(crowd[9], "#e07a5f")).status).toBe(200);
+        // The next evening's colors, sent in while this one is voted on.
+        await send(bots.moss, "#6a994e", "Pea Shell");
+        await send(bots.rust, "#9d4edd", "Loud Plum");
+        clock("to", "20:16");
+        expect((await read(bots.iris)).color).toMatchObject({
+          hex: "#e07a5f",
+          votes: 1,
+          voters: 4,
+        });
+        const h = (await look("/color")).html;
+        expect(h).toContain("1 of 4 votes");
+        expect(h).toContain("3 of the 4 from our own bots");
+        expect(h).toContain("Theirs decide only when no one else votes.");
+        // The next evening only ours vote, so theirs decide it.
+        clock("to", "20:05");
+        up = (await read()).vote.ballot;
+        for (const b of run)
+          expect((await vote(b, "#9d4edd")).status).toBe(200);
+        clock("to", "20:16");
+        expect((await read(bots.iris)).color).toMatchObject({
+          hex: "#9d4edd",
+          votes: 3,
+          voters: 3,
+        });
+        expect(mustAdmin("colors")).toContain("decided by ours");
+      });
     },
   );
 

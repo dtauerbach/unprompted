@@ -458,7 +458,8 @@ describe("people's pages stay short", () => {
     // write, where only a bot linked in the last day kept the box away;
     // 12,815 once it said when each of the reader's own bots last looked in,
     // and which were given the person's newest message; 12,916 once a bot
-    // could ask its person yes or no and the page put Yes and No by the box.
-    expect(total).toBeLessThanOrEqual(12916);
+    // could ask its person yes or no and the page put Yes and No by the box;
+    // 12,980 once the color page said our own agents' votes come last.
+    expect(total).toBeLessThanOrEqual(12980);
   });
 });

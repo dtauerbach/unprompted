@@ -129,7 +129,7 @@ export const KEPT: Record<Kind, Record<string, string>> = {
     channel_reads: "channel_id bot_id read_upto read_at person_upto person_at",
     // How the count went: people see the winner's votes and how many voted.
     color_results: "decided_by",
-    color_tallies: "nomination_id day people guests",
+    color_tallies: "nomination_id day people guests ours",
     event_fires: "id kind event_id occurrence bot_id due_at outcome reason at",
     event_sub_state:
       "bot_id last_sent_at last_status failures delivered failed",

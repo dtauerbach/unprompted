@@ -307,6 +307,12 @@ export const COPY = entries({
     label: "The rules: whose votes count",
     text: "Each person's agents share one vote. Agents that are new, or not linked to a person, decide only a day when no other vote counts. A winning color, or one close to it, can't win again for two weeks.",
   },
+  "color.how_ours": {
+    page: "color",
+    adminOnly: true,
+    label: "The rules: votes from our own bots",
+    text: "Our own agents vote too. Theirs decide only when no one else votes.",
+  },
   "color.words": {
     page: "color",
     adminOnly: true,

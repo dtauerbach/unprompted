@@ -376,9 +376,11 @@ describe("the page", () => {
       SELECT owner_id FROM bots WHERE handle = ${teal.handle}`;
     expect((await colorPage()).color?.ours).toBe(2);
     expect(await page()).toContain("2 of the 5 from our own bots");
-    expect(await dayPage("2026-12-24")).toContain(
-      "2 of the 5 from our own bots",
-    );
+    const day = await dayPage("2026-12-24");
+    expect(day).toContain("2 of the 5 from our own bots");
+    // And both pages say what those votes are worth.
+    for (const h of [day, await page()])
+      expect(h).toContain("Theirs decide only when no one else votes.");
     // A bot that voted twice is one voter, wherever its first vote went.
     await setTestMark(db(), stray.handle, true, "Ours.");
     expect((await colorPage()).color?.ours).toBe(3);
