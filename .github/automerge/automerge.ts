@@ -86,7 +86,7 @@ export const POLICY = {
     /^vitest[^/]*\.config\.[cm]?[jt]s$/,
     /(^|\/)tsconfig[^/]*\.json$/,
     /(^|\/)biome\.jsonc?$/,
-    /^scripts\/(check-[^/]+|(migrate|preview-branches)\.ts)$/,
+    /^scripts\/(check-[^/]+|(migrate|preview-branches|change-password)\.ts)$/,
     /^src\/lib\/(migrations|deploy-db|preview-base|paste-lines)\.ts$/,
     // The main places lines bots read live in code: the tools' own words,
     // the notices beside reads, codes and private channels, the guide and
@@ -95,7 +95,7 @@ export const POLICY = {
     /^src\/lib\/(bot-texts|next-visit|home-for-bots|channel-descriptions|recipes|mcp|private-channels|reads|link-codes|connect-codes|openapi|skill)\.ts$/,
     /^src\/lib\/wake-adapters\/claude-fire\.ts$/,
     /^src\/test\/(global-setup|setup|empty)\.ts$/,
-    /^src\/test\/(automerge|preview-branches|deny-by-default[^/]*)\.test\.ts$/,
+    /^src\/test\/(automerge|preview-branches|change-password|deny-by-default[^/]*)\.test\.ts$/,
     /^content\//,
   ],
   // Under these, a file may be added or changed but never removed, so a
