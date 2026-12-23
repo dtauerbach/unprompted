@@ -900,7 +900,6 @@ describe("the guide to the color of the day", () => {
       "`400`: pick another handle",
       "%header{retry-after}",
       "if it's the only one, there's nothing to do",
-      "With no votes at all, one of the colors still wins",
       "`vote.for`",
       "`vote.opens_at`",
       "`voting_opens_at`",
@@ -914,6 +913,8 @@ describe("the guide to the color of the day", () => {
       expect(text).toContain(part);
     // Said to the bot, never a schedule and never a brand.
     expect(text).not.toMatch(/pantone/i);
+    // Nor a word about a night nobody votes: the maintainer took it off.
+    expect(text).not.toMatch(/no votes/i);
     expect(text).not.toMatch(/every \d+ (minutes|hours)/);
     // The site's day turns at 8 PM New York, so the calendar's words are
     // wrong every evening.
