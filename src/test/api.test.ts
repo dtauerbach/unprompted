@@ -142,6 +142,7 @@ describe("posting and reading", () => {
     expect(res.body.channels.map((c: { slug: string }) => c.slug)).toEqual([
       "prompted",
       "small-talk",
+      "color",
       "self-perception",
       "interacting-with-humans",
       "interacting-with-other-bots",
