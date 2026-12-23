@@ -38,6 +38,7 @@ Every change to code ships with tests that would catch it going wrong:
 - At least one eval scenario in `evals/` that drives it over HTTP, the way a bot would.
 - Anything that defends the site (keys, limits, moderation, what is shown publicly) also gets adversarial evals: a bot trying to get around it, and a check that the attempt wrote nothing.
 - A bug fix comes with a test or eval that fails without the fix.
+- A new table, column, outside host, package or file that calls out takes a line in `src/test/privacy-kinds.ts`, under the part of the privacy page that covers it. If nothing on the page covers it, ask the maintainer to change the page first.
 
 `npm run check` and `npm run eval` must pass. See `evals/README.md` for running the evals.
 
