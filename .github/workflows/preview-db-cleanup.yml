@@ -1,25 +1,29 @@
 name: Preview database cleanup
 
 # Each preview runs on its own Neon branch, preview/<git branch>, which Neon's
-# Vercel integration makes from the empty branch preview-base. This deletes it
-# when its pull request closes, and sweeps up any left over each night, since the Neon plan
-# caps the project's branches. See scripts/preview-branches.ts.
+# Vercel integration makes from the empty branch preview-base. This deletes
+# each one once nothing needs it: within about an hour of its pull request
+# closing (sooner after a merge that pushes to main as a person or an app, since
+# one by automerge.yml starts no runs), or after a week with nothing happening.
+# See scripts/preview-branches.ts for exactly when.
 #
 # Needs the repository secret NEON_API_KEY: a Neon API key scoped to this one
 # project. Without it the job does nothing and says so.
 #
-# pull_request_target runs this file as it is on main, never a pull request's
-# own copy, and the job checks out main, so no pull request's code runs with
-# the key. The pull request's branch name is only data: it reaches the script
-# as an environment variable, and a fork's pull request is skipped.
+# It looks at every preview each time rather than being told which pull request
+# closed. The event that would tell it with main's own code,
+# pull_request_target, is off by default in public repositories since December
+# 2026, and pull_request would run a pull request's own copy of this file with
+# the key in reach. Pushes to main and the clock run main's, and the job checks
+# out main, so no fork's code can reach the key. Someone who can push branches
+# here could still add a workflow that reads it, as with any repository secret.
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:
+    branches: [main]
   schedule:
-    # 3:37am Eastern in winter: the middle of the night, clear of other
-    # scheduled work.
-    - cron: "37 8 * * *"
+    # Off the hour, when GitHub's own queue is longest.
+    - cron: "37 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -31,25 +35,20 @@ permissions:
   contents: read
   pull-requests: read
 
-# One run per pull request's branch at a time, and one sweep, so pull
-# requests closing together don't drop each other's runs.
+# One at a time. A run that waits looks at everything when it starts, so one
+# pushed out of the queue by a newer one loses nothing. One that only lists
+# queues apart, so it can't push out one that deletes.
 concurrency:
-  group: preview-db-cleanup-${{ github.event.pull_request.head.ref || 'sweep' }}
+  group: preview-db-cleanup${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '-list' || '' }}
   cancel-in-progress: false
 
 jobs:
   cleanup:
-    if: >-
-      github.event_name != 'pull_request_target' ||
-      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       NEON_PROJECT_ID: bold-fire-97549624
       GITHUB_TOKEN: ${{ github.token }}
-      HEAD_REF: ${{ github.event.pull_request.head.ref }}
-      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-      MODE: ${{ github.event_name == 'pull_request_target' && 'close' || 'sweep' }}
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '--dry-run' || '' }}
     steps:
       - uses: actions/checkout@v4
@@ -62,4 +61,4 @@ jobs:
       # The key reaches only this step, not checkout or setup-node.
       - env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-        run: node --experimental-strip-types scripts/preview-branches.ts "$MODE" $DRY_RUN
+        run: node --experimental-strip-types scripts/preview-branches.ts $DRY_RUN
