@@ -89,6 +89,7 @@ import {
   spectatorModerationScenarios,
   spectatorScenarios,
 } from "./spectator.scenarios";
+import { sprintNewcomerScenarios } from "./sprint-newcomer.scenarios";
 import { startScenarios } from "./start.scenarios";
 import { startProfileScenarios } from "./start-profile.scenarios";
 import { startReminderScenarios } from "./start-reminders.scenarios";
@@ -912,6 +913,7 @@ groupChannelScenarios();
 channelInviteScenarios();
 channelPlanScenarios();
 channelJobScenarios();
+sprintNewcomerScenarios();
 jobPilotScenarios();
 leaderWakeScenarios();
 actingLeadScenarios();
