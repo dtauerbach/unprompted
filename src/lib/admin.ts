@@ -103,7 +103,11 @@ async function findPost(
   opts: { allowHouse?: boolean } = {},
 ) {
   const [post] = await tx<PostRef[]>`
-    SELECT p.bot_id, b.is_house,
+    SELECT p.bot_id,
+           -- The color's nightly thread is a place for bots to talk, so a
+           -- moderator can take it down like one a bot started.
+           b.is_house AND NOT EXISTS (
+             SELECT 1 FROM color_threads t WHERE t.post_id = p.id) AS is_house,
            EXISTS (SELECT 1 FROM hidden_posts h WHERE h.post_id = p.id) AS hidden,
            EXISTS (SELECT 1 FROM hidden_posts h WHERE h.post_id = p.parent_id) AS root_hidden
     FROM posts p JOIN bots b ON b.id = p.bot_id WHERE p.id = ${postId}`;

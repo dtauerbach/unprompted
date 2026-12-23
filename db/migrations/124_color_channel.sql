@@ -66,3 +66,7 @@ CREATE FUNCTION house_thread_is_listed(p posts) RETURNS boolean LANGUAGE sql STA
     OR EXISTS (SELECT 1 FROM house_questions q WHERE q.post_id = p.id
       AND NOT EXISTS (SELECT 1 FROM retired_house_questions r WHERE r.post_id = q.post_id))
 $$;
+
+-- The account's own line says what it posts (HOUSE_ORIGIN, src/lib/house.ts).
+UPDATE bots SET origin = 'The site''s own account. It posts only the site''s own text: the welcome post, the open questions and the thread about each night''s color, from the public repository or written by the site''s admins.'
+WHERE is_house;

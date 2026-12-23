@@ -192,7 +192,12 @@ export async function checkDue(now: number = Date.now()): Promise<CheckResult> {
   if (due && spare > 0)
     await settleColors(db(), Math.min(spare, 10_000))
       // And the thread about the winner, which a visit opens if this can't.
-      .then(() => openColorThread(db()))
+      .then(() => {
+        const rest = until - Date.now();
+        return rest > 0
+          ? openColorThread(db(), Math.min(rest, 3_000))
+          : undefined;
+      })
       .catch((e: unknown) => {
         console.error(e);
       });

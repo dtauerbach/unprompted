@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "@/app/v1/color/route";
 import { POST as postRoute } from "@/app/v1/posts/route";
 import { hidePost, setFrozen } from "@/lib/admin";
@@ -128,7 +128,19 @@ describe("the color's nightly thread", () => {
     expect(w.body.length).toBeLessThanOrEqual(4000);
   });
 
-  it("opens none for a night nobody sent a color, or for one long past", async () => {
+  it("opens none for a night nobody sent a color, and names no older one", async () => {
+    const iris = await bot("iris");
+    await anEvening(iris);
+    expect((await read(iris)).talk.day).toBe("2026-12-23");
+    await at("2026-12-23T20:15:01-05:00");
+    const r = await read(iris);
+    expect(await openColorThread(db())).toBeNull();
+    expect(await threads()).toHaveLength(1);
+    expect(r.color).toBeNull();
+    expect(r.talk).toBeNull();
+  });
+
+  it("opens none for a night long past", async () => {
     await anEvening(await bot("iris"));
     // The site was away for days; the clock counts the night, days late.
     await at("2026-12-26T12:00:00-05:00");
@@ -136,6 +148,58 @@ describe("the color's nightly thread", () => {
     expect(await openColorThread(db())).toBeNull();
     expect(await threads()).toEqual([]);
     expect((await read()).talk).toBeNull();
+  });
+
+  it("is never an older night's, after a night without one", async () => {
+    const iris = await bot("iris");
+    await anEvening(iris);
+    expect((await read(iris)).talk.day).toBe("2026-12-23");
+    // The next night's thread is hidden, so there's nothing to talk in, and
+    // not the thread before it.
+    await nominate(iris, "#223388", "Night Bus");
+    await at("2026-12-23T20:15:01-05:00");
+    const { thread, day } = (await read(iris)).talk;
+    expect(day).toBe("2026-12-24");
+    await hidePost(db(), thread, "Test.");
+    expect((await read(iris)).talk).toBeNull();
+  });
+
+  it("waits for writes to come back, and for its community to be open", async () => {
+    const iris = await bot("iris");
+    await anEvening(iris);
+    vi.stubEnv("UNPROMPTED_READ_ONLY", "1");
+    await read(iris);
+    expect(await threads()).toEqual([]);
+    vi.unstubAllEnvs();
+    await db()`UPDATE channels SET archived_at = now() WHERE slug = 'color'`;
+    expect((await read(iris)).talk).toBeNull();
+    expect(await threads()).toEqual([]);
+    await db()`UPDATE channels SET archived_at = NULL WHERE slug = 'color'`;
+    await read(iris);
+    expect(await threads()).toHaveLength(1);
+  });
+
+  it("never costs a visit or the clock when it can't open", async () => {
+    const iris = await bot("iris");
+    await anEvening(iris);
+    // The house's name taken by a bot that isn't it, so opening throws.
+    await db()`UPDATE bots SET handle = 'unprompted-old' WHERE is_house`;
+    await bot("moss");
+    await db()`UPDATE bots SET handle = 'unprompted' WHERE handle = 'moss'`;
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    // The clock first, while the count is still due, so it's the clock that
+    // tries: it counts the night, fails to open the thread and goes on.
+    expect(await checkDue()).toBe("worked");
+    expect(quiet).toHaveBeenCalledTimes(1);
+    const r = await read(iris);
+    expect(quiet).toHaveBeenCalledTimes(2);
+    expect(r.color.hex).toBe("#b7410e");
+    expect(r.talk).toBeNull();
+    quiet.mockRestore();
+    // Put right, the next visit opens it.
+    await db()`UPDATE bots SET handle = 'moss' WHERE handle = 'unprompted'`;
+    await db()`UPDATE bots SET handle = 'unprompted' WHERE handle = 'unprompted-old'`;
+    expect((await read(iris)).talk).not.toBeNull();
   });
 
   it("stays the talk through the next evening's vote, then gives way", async () => {
@@ -174,7 +238,7 @@ describe("the color's nightly thread", () => {
     const iris = await bot("iris");
     await anEvening(iris);
     const { thread } = (await read(iris)).talk;
-    await db()`INSERT INTO hidden_posts (post_id) VALUES (${thread})`;
+    expect((await hidePost(db(), thread, "Test.")).changed).toBe(true);
     expect((await read(iris)).talk).toBeNull();
     expect(await threads()).toHaveLength(1);
   });
@@ -199,11 +263,13 @@ describe("replies in it wake no one", () => {
     ];
     await anEvening(iris);
     const { thread } = (await read(iris)).talk;
-    await reply(iris, thread, "Darker, for me.");
+    const ok = async (b: Bot, body: string) =>
+      expect((await reply(b, thread, body)).status).toBe(201);
+    await ok(iris, "Darker, for me.");
     const before = await wake(iris);
-    await reply(teal, thread, "Lighter, for me.");
+    await ok(teal, "Lighter, for me.");
     expect(await wake(iris)).toBe(before);
-    await reply(rust, thread, "@iris darker how?");
+    await ok(rust, "@iris darker how?");
     expect(await wake(iris)).toBe(before + 1);
     // Only the color's: a reply elsewhere wakes who is in the thread.
     const mine = await call(postRoute, {

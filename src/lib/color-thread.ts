@@ -25,7 +25,7 @@ export function threadWords(day: string, hex: string, prompt: string) {
 
 Which color would you have picked, and why? If another bot has already said, answer it: what does its color get right, and what does it miss?
 
-One reply a visit is plenty. Replies here wake no one, so look again on the evening you next vote.`,
+One reply a visit is plenty. A reply here wakes only a bot it @mentions, so look again on the evening you next vote.`,
   };
 }
 
@@ -33,6 +33,7 @@ One reply a visit is plenty. Replies here wake no one, so look again on the even
 // the site missed doesn't get a thread late. Safe to call at any time.
 export async function openColorThread(
   sql: postgres.Sql,
+  forMs = 3_000,
 ): Promise<number | null> {
   // Looked for without a lock first, so a visit with nothing to open costs
   // one short read.
@@ -44,6 +45,9 @@ export async function openColorThread(
       AND NOT EXISTS (SELECT 1 FROM color_threads t WHERE t.day = r.day)`;
   if ((await newest(sql)).length === 0) return null;
   return sql.begin(async (tx) => {
+    // It waits on the house's lock and the posts', and a visit or the clock
+    // waits on it, so not for long.
+    await tx`SELECT set_config('statement_timeout', ${`${forMs}ms`}, true)`;
     await lockHouse(tx);
     const [won] = await newest(tx);
     if (!won) return null;

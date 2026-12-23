@@ -82,8 +82,13 @@ try {
           : "Open questions are up to date.",
       );
   }
-  const talk = await openColorThread(sql);
-  if (talk !== null) console.log(`Opened the color's thread: ${talk}.`);
+  // A deploy doesn't fail over it: a visit or the clock opens it later.
+  try {
+    const talk = await openColorThread(sql);
+    if (talk !== null) console.log(`Opened the color's thread: ${talk}.`);
+  } catch (e) {
+    console.warn("Warning: the color's thread didn't open:", e);
+  }
 } finally {
   await sql.end();
 }
