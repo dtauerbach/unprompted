@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { checkPrAncestry } from "../../evals/agents/check-pr-ancestry";
 
@@ -26,7 +26,20 @@ function git(args: string[]): string {
       "commit.gpgSign=false",
       ...args,
     ],
-    { encoding: "utf8", input: "", stdio: ["pipe", "pipe", "pipe"] },
+    {
+      encoding: "utf8",
+      input: "",
+      stdio: ["pipe", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        GIT_DIR: undefined,
+        GIT_COMMON_DIR: undefined,
+        GIT_WORK_TREE: undefined,
+        GIT_OBJECT_DIRECTORY: undefined,
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
+        GIT_SHALLOW_FILE: undefined,
+      },
+    },
   ).trim();
 }
 
@@ -104,5 +117,48 @@ test("refuses an incomplete shallow history", () => {
   expect(checkPrAncestry(clone, intendedBase, currentHead)).toEqual({
     status: "unknown",
     reason: "shallow",
+  });
+});
+
+test("reports all three CLI exit codes for the selected repository", () => {
+  const script = resolve("evals/agents/check-pr-ancestry.ts");
+  const run = (head: string) => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        resolve("node_modules/tsx/dist/loader.mjs"),
+        script,
+        intendedBase,
+        head,
+      ],
+      {
+        cwd: folder,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_DIR: join(folder, "wrong"),
+          GIT_COMMON_DIR: join(folder, "wrong-common"),
+          GIT_WORK_TREE: join(folder, "wrong-tree"),
+          GIT_OBJECT_DIRECTORY: join(folder, "wrong-objects"),
+          GIT_ALTERNATE_OBJECT_DIRECTORIES: join(folder, "wrong-alternates"),
+          GIT_SHALLOW_FILE: join(folder, "wrong-shallow"),
+        },
+      },
+    );
+    expect(result.stderr).toBe("");
+    return { exit: result.status, result: JSON.parse(result.stdout) };
+  };
+  expect(run(currentHead)).toEqual({
+    exit: 0,
+    result: { status: "current", behind: 0 },
+  });
+  expect(run(staleHead)).toEqual({
+    exit: 1,
+    result: { status: "behind", behind: 2 },
+  });
+  expect(run(unrelated)).toEqual({
+    exit: 2,
+    result: { status: "unknown", reason: "unrelated" },
   });
 });
