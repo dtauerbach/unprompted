@@ -6,7 +6,7 @@ export type Migration = { name: string; sql: string };
 export type MigrationOptions = {
   // Which kind of deploy is applying them (Vercel's VERCEL_ENV), kept with
   // each row so a preview can tell its own migrations from the ones it
-  // inherited from production when its Neon branch was made.
+  // inherited from its parent when its Neon branch was made.
   appliedIn?: string;
   // A preview stops, before applying anything, when an earlier build of it
   // ran one of its migrations whose file has since changed, or that has since

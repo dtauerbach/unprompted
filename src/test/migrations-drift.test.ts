@@ -4,9 +4,9 @@ import { applyMigrations, MigrationDriftError, sha256 } from "@/lib/migrations";
 import { testDatabaseUrl } from "./global-setup";
 
 // The migration runner, against a scratch database of its own so the shared
-// test database's schema is left alone. A preview's Neon branch starts as a
-// copy of production; when a pull request then edits or renames a migration
-// it already ran there, the preview stops with a plain message instead of
+// test database's schema is left alone. A preview's Neon branch starts
+// empty and runs every migration; when a pull request then edits or renames
+// one it already ran there, the preview stops with a plain message instead of
 // failing on leftover tables.
 
 const base = new URL(testDatabaseUrl());
@@ -172,7 +172,7 @@ describe("applying migrations", () => {
     expect(r.edited).toEqual(["002_b.sql"]);
     expect(r.changed).toEqual([]);
     expect(r.applied).toEqual(["003_c.sql"]);
-    // So branches made from production later don't inherit the warning.
+    // So branches made from this one later don't inherit the warning.
     expect((await rows())[1]?.sha256).toBe(sha256(m2edited.sql));
     const again = await applyMigrations(url, [m1, m2edited, m3], {
       appliedIn: "preview",

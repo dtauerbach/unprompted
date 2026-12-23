@@ -44,7 +44,7 @@ import { localDeliver } from "./mcp-events";
 // queues the bot for when its answer is due (push_state.fire_check).
 //
 // Only the production site fires: on any other Vercel deploy (a preview,
-// whose database is a branch of production's, tokens and all) no token is
+// whose database holds no real token, but would were it ever a copy) none is
 // opened and nothing is sent, as tables.ts reads no hosted Table there. A
 // run on this machine and CI fire only at a stand-in or a local receiver.
 

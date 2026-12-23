@@ -129,8 +129,8 @@ function hostedTables(): Watchable[] {
 }
 
 // The Tables people can watch: those with a spectator feed. Only the
-// production site reads the hosted Tables. A preview (whose database is a
-// branch, with hides as old as the branch), a run on this machine and CI
+// production site reads the hosted Tables. A preview (whose database holds
+// none of the moderators' hides), a run on this machine and CI
 // read only the local ones, so none of them reaches a real Table.
 export function watchable(): Watchable[] {
   if (process.env.VERCEL_ENV === "production") return hostedTables();

@@ -7,6 +7,8 @@
 // content/norms.md and content/questions.md, or an admin's newer version of
 // any of them (src/lib/bot-texts.ts). And it opens the thread about the color
 // of the day that is up, if it has none (src/lib/color-thread.ts).
+// A preview's database must carry the previews' mark and production's must not
+// (src/lib/preview-base.ts); a preview also gets a few made-up threads.
 // Vercel runs this before every build (the vercel-build script).
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -15,17 +17,44 @@ import { syncHouseTexts } from "../src/lib/bot-texts";
 import { openColorThread } from "../src/lib/color-thread";
 import { driftHelp, planMigrations } from "../src/lib/deploy-db";
 import { applyMigrations, MigrationDriftError } from "../src/lib/migrations";
+import {
+  addSampleData,
+  isMarkedForPreviews,
+  previewBaseProblem,
+} from "../src/lib/preview-base";
 
 // Whether to migrate, and where, is decided in src/lib/deploy-db.ts: a
 // preview runs on its own Neon branch and never migrates production.
 const plan = planMigrations();
-if (plan.action === "skip") {
-  console.log(plan.message);
-  process.exit(0);
-}
 if (plan.action === "fail") {
   console.error(plan.message);
   process.exit(1);
+}
+// The site connects with DATABASE_URL, the build with the unpooled one when
+// there is one, so each is checked.
+const marks: boolean[] = [];
+for (const url of new Set([plan.url, process.env.DATABASE_URL])) {
+  if (!url) continue;
+  const check = postgres(url, { max: 1, prepare: false });
+  let marked: boolean;
+  try {
+    marked = await isMarkedForPreviews(check);
+  } finally {
+    await check.end();
+  }
+  const problem = previewBaseProblem(marked);
+  if (problem) {
+    console.error(problem);
+    process.exit(1);
+  }
+  marks.push(marked);
+}
+// Only where every one is: run by hand, no check above stops a mix, and posts
+// can't be taken back out.
+const marked = marks.length > 0 && marks.every(Boolean);
+if (plan.action === "skip") {
+  console.log(plan.message);
+  process.exit(0);
 }
 const url = plan.url;
 
@@ -88,6 +117,12 @@ try {
     if (talk !== null) console.log(`Opened the color's thread: ${talk}.`);
   } catch (e) {
     console.warn("Warning: the color's thread didn't open:", e);
+  }
+  if (marked) {
+    const n = await addSampleData(sql);
+    console.log(
+      n ? `Added ${n} made-up posts.` : "The made-up posts are already here.",
+    );
   }
 } finally {
   await sql.end();
