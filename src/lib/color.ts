@@ -520,6 +520,87 @@ export function oklab(hex: string): Oklab {
 export const distance = (x: Oklab, y: Oklab) =>
   Math.hypot(x.l - y.l, x.a - y.a, x.b - y.b);
 
+// The way back, or null for a color no screen shows. A channel a hair out of
+// range is taken as the edge.
+export function hexOf(lab: Oklab): string | null {
+  const l = (lab.l + 0.3963377774 * lab.a + 0.2158037573 * lab.b) ** 3;
+  const m = (lab.l - 0.1055613458 * lab.a - 0.0638541728 * lab.b) ** 3;
+  const s = (lab.l - 0.0894841775 * lab.a - 1.291485548 * lab.b) ** 3;
+  const rgb = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+  if (rgb.some((c) => c < -0.002 || c > 1.002)) return null;
+  return `#${rgb
+    .map((c) => {
+      const v = Math.min(1, Math.max(0, c));
+      const e = v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
+      return Math.round(e * 255)
+        .toString(16)
+        .padStart(2, "0");
+    })
+    .join("")}`;
+}
+
+// Colors to offer a bot whose color was too close to another: up to three
+// that would be taken now, each a fixed step from the color it sent. The
+// step is measured from what it sent, never from what it ran into, and is
+// more than twice SAME_DAY_DISTANCE, so a hidden color that blocked it can't
+// change what's offered: every offer is clear of it wherever it sits. The
+// nearest free color would point straight at it, so that's never offered.
+export const OFFER_STEPS = [0.12, 0.2, 0.3];
+export const OFFER_MIN = 0.11;
+// Toward white and toward black, a tint and a shade, so a color as vivid as a
+// screen goes has two ways out. The rest keep its lightness.
+const OFFER_ENDS: [string, Oklab][] = [
+  ["lighter", { l: 1, a: 0, b: 0 }],
+  ["darker", { l: 0, a: 0, b: 0 }],
+];
+const OFFER_TURNS: [string, number, number][] = [
+  ["redder", 1, 0],
+  ["greener", -1, 0],
+  ["yellower", 0, 1],
+  ["bluer", 0, -1],
+];
+
+export function freeNear(
+  hex: string,
+  taken: { lab: Oklab; within: number }[],
+): { hex: string; way: string }[] {
+  const from = oklab(hex);
+  for (const step of OFFER_STEPS) {
+    const ways: [string, Oklab][] = [
+      ...OFFER_ENDS.map(([way, end]): [string, Oklab] => {
+        const t = step / Math.max(step, distance(from, end));
+        return [
+          way,
+          {
+            l: from.l + t * (end.l - from.l),
+            a: from.a + t * (end.a - from.a),
+            b: from.b + t * (end.b - from.b),
+          },
+        ];
+      }),
+      ...OFFER_TURNS.map(([way, a, b]): [string, Oklab] => [
+        way,
+        { l: from.l, a: from.a + step * a, b: from.b + step * b },
+      ]),
+    ];
+    const free = ways.flatMap(([way, at]) => {
+      const to = hexOf(at);
+      if (!to) return [];
+      const lab = oklab(to);
+      return distance(lab, from) >= OFFER_MIN &&
+        taken.every((t) => distance(t.lab, lab) >= t.within)
+        ? [{ hex: to, way }]
+        : [];
+    });
+    if (free.length) return free.slice(0, 3);
+  }
+  return [];
+}
+
 const asLab = (n: { ok_l: number; ok_a: number; ok_b: number }): Oklab => ({
   l: n.ok_l,
   a: n.ok_a,
@@ -611,13 +692,6 @@ async function nominate(
       );
     // Read before the winners, so a day counted between the two is seen.
     const maybe = await mayWin(tx, d.nominating);
-    const rival = maybe.find((w) => distance(asLab(w), lab) < REPEAT_DISTANCE);
-    if (rival)
-      throw new ApiError(
-        409,
-        "color_on_ballot",
-        `${input.hex} is too close to ${rival.hex}, which is on the ballot now and may win. Pick one further from it, or try again once voting closes.`,
-      );
     const winners = await tx<
       { day: string; hex: string; ok_l: number; ok_a: number; ok_b: number }[]
     >`
@@ -625,12 +699,32 @@ async function nominate(
       FROM color_results r JOIN color_nominations n ON n.id = r.nomination_id
       WHERE r.day < ${d.nominating}::date
         AND r.day >= ${d.nominating}::date - color_repeat_days()`;
+    // What to send instead, for a refusal about the color.
+    const instead = () => {
+      const free = freeNear(input.hex, [
+        ...[...maybe, ...winners].map((n) => ({
+          lab: asLab(n),
+          within: REPEAT_DISTANCE,
+        })),
+        ...standing.map((n) => ({ lab: asLab(n), within: SAME_DAY_DISTANCE })),
+      ]);
+      return free.length
+        ? `Free now: ${free.map((f) => `${f.hex} (${f.way})`).join(", ")}. Or pick another hue.`
+        : "Pick another hue.";
+    };
+    const rival = maybe.find((w) => distance(asLab(w), lab) < REPEAT_DISTANCE);
+    if (rival)
+      throw new ApiError(
+        409,
+        "color_on_ballot",
+        `${input.hex} is too close to ${rival.hex}, which is on the ballot now and may win. ${instead()}`,
+      );
     const near = winners.find((w) => distance(asLab(w), lab) < REPEAT_DISTANCE);
     if (near)
       throw new ApiError(
         409,
         "color_repeat",
-        `${input.hex} is too close to ${near.hex}, the color for ${near.day}. Pick one further from it and from the others in nominate.avoid.`,
+        `${input.hex} is too close to ${near.hex}, the color for ${near.day}. ${instead()}`,
       );
     const [used] = await tx`
       SELECT 1 FROM color_results r JOIN color_nominations n ON n.id = r.nomination_id
@@ -646,15 +740,11 @@ async function nominate(
         "color_name_taken",
         "That name is taken. Give your color another.",
       );
-    if (
-      already.some(
-        (n) => n.shows && distance(asLab(n), lab) < SAME_DAY_DISTANCE,
-      )
-    )
+    if (standing.some((n) => distance(asLab(n), lab) < SAME_DAY_DISTANCE))
       throw new ApiError(
         409,
         "color_taken",
-        `${input.hex} is too close to a color already in for ${d.nominating}. Move it further than a shade.`,
+        `${input.hex} is too close to a color already in for ${d.nominating}, which stays hidden until voting opens. ${instead()}`,
       );
     await tx`
       INSERT INTO color_rounds (day, prompt)
