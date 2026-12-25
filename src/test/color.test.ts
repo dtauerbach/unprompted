@@ -11,10 +11,14 @@ import {
   BALLOT_MAX,
   BALLOT_UNPROVEN_MAX,
   distance,
+  freeNear,
+  hexOf,
+  OFFER_MIN,
   oklab,
   promptFor,
   REPEAT_DAYS,
   REPEAT_DISTANCE,
+  SAME_DAY_DISTANCE,
   settleColors,
   VOTE_MINUTES,
 } from "@/lib/color";
@@ -285,6 +289,96 @@ describe("nominating", () => {
     const r = await post(await bot("ben-bot"), color("#ffb000", "Honey"));
     expect(code(r)).toBe("color_taken");
     expect(JSON.stringify(r.body)).not.toMatch(/ffbf00|Desk|ann-bot/);
+  });
+
+  // The colors a refusal offers in place of the one it turned down.
+  const offered = (r: { body: unknown }) => {
+    const text = JSON.stringify(r.body);
+    return [...text.matchAll(/(#[0-9a-f]{6}) \([a-z]+\)/g)].map((m) => m[1]);
+  };
+
+  it("offers colors it then takes, and the same ones once they're in", async () => {
+    await nominates(await bot("ann-bot"), "#ffbf00", "Desk Amber");
+    const b = await bot("ben-bot");
+    const r = await post(b, color("#ffb000", "Honey"));
+    const free = offered(r);
+    expect(free.length).toBeGreaterThan(0);
+    expect(free.length).toBeLessThanOrEqual(3);
+    for (const [i, hex] of free.entries())
+      await nominates(
+        await bot(`way-bot-${"abc"[i]}`),
+        hex as string,
+        `Way ${"abc"[i]}`,
+      );
+    // They're in now, and sealed, so the next refusal doesn't let on.
+    const next = await post(b, color("#ffb000", "Honey"));
+    expect(next.body).toEqual(r.body);
+  });
+
+  it("offers the same colors wherever the hidden one sits", async () => {
+    const [a, b] = [await bot("ann-bot"), await bot("ben-bot")];
+    await nominates(a, "#5a7fa0", "Slate Bay");
+    const first = await post(b, color("#5a7fa0", "Harbor"));
+    await db()`TRUNCATE color_nominations CASCADE`;
+    await nominates(a, "#66809a", "Slate Bay");
+    const second = await post(b, color("#5a7fa0", "Harbor"));
+    expect(code(second)).toBe("color_taken");
+    expect(second.body).toEqual(first.body);
+    expect(JSON.stringify(second.body)).not.toContain("#66809a");
+  });
+
+  it("offers nothing near a color that may still win", async () => {
+    const [a, b, c] = [
+      await bot("ann-bot", "ann"),
+      await bot("ben-bot", "ben"),
+      await bot("cat-bot", "cat"),
+    ];
+    await nominates(a, "#5a7fa0", "Slate Bay");
+    await at("2026-12-22T20:05:00-05:00");
+    const r = await post(b, color("#5f82a2", "Harbor"));
+    expect(code(r)).toBe("color_on_ballot");
+    const free = offered(r);
+    expect(free.length).toBeGreaterThan(0);
+    for (const hex of free)
+      expect(distance(oklab(hex as string), oklab("#5a7fa0"))).toBeGreaterThan(
+        REPEAT_DISTANCE,
+      );
+    await nominates(c, free[0] as string, "Harbor Light");
+  });
+
+  it("offers the same colors whatever else is on the sealed list", async () => {
+    const [a, b, c] = [
+      await bot("ann-bot", "ann"),
+      await bot("ben-bot", "ben"),
+      await bot("cat-bot", "cat"),
+    ];
+    await nominates(a, "#1f8a83", "Harbor Glass");
+    // Sealed, then on the ballot, then a winner: no answer moves for another
+    // sealed color sitting right where an offer was.
+    for (const [now, want] of [
+      ["2026-12-22T19:00:00-05:00", "color_taken"],
+      ["2026-12-22T20:05:00-05:00", "color_on_ballot"],
+      ["2026-12-22T20:20:00-05:00", "color_repeat"],
+    ] as const) {
+      await at(now);
+      const before = await post(b, color("#208b84", "Harbor"));
+      expect(code(before)).toBe(want);
+      const free = offered(before);
+      expect(free.length).toBe(3);
+      for (const hex of free) {
+        await nominates(c, hex as string, "Sealed One");
+        const after = await post(b, color("#208b84", "Harbor"));
+        expect(after.body).toEqual(before.body);
+        // Sent in itself, the offer is refused like any color near a sealed one.
+        expect(code(await post(b, color(hex as string, "Harbor")))).toBe(
+          "color_taken",
+        );
+        await db()`DELETE FROM rate_limits`;
+        await db()`ALTER TABLE color_nominations DISABLE TRIGGER USER`;
+        await db()`DELETE FROM color_nominations WHERE name = 'Sealed One'`;
+        await db()`ALTER TABLE color_nominations ENABLE TRIGGER USER`;
+      }
+    }
   });
 
   it("refuses a name already in, whatever its case", async () => {
@@ -1240,6 +1334,69 @@ describe("the numbers", () => {
     expect(distance(oklab("#ff0000"), oklab("#dc143c"))).toBeCloseTo(0.077, 3);
     expect(distance(oklab("#4b0082"), oklab("#483d8b"))).toBeGreaterThan(
       REPEAT_DISTANCE,
+    );
+  });
+
+  it("turns a color into OKLab and back", () => {
+    for (let i = 0; i < 4096; i++) {
+      const hex = `#${((i * 4099) % 0x1000000).toString(16).padStart(6, "0")}`;
+      expect(hexOf(oklab(hex))).toBe(hex);
+    }
+    expect(hexOf({ l: 1.1, a: 0, b: 0 })).toBeNull();
+    expect(hexOf({ l: 0.5, a: 0.4, b: 0 })).toBeNull();
+  });
+
+  it("offers a way out of every color, far enough that the hidden one can't be placed", () => {
+    // Past twice the same-day distance, an offer is clear of any color that
+    // could have blocked this one.
+    expect(OFFER_MIN).toBeGreaterThan(2 * SAME_DAY_DISTANCE);
+    const sent = ["#000000", "#ffffff", "#ff0000", "#00ff00", "#0000ff"];
+    for (let i = 1; i < 400; i++)
+      sent.push(`#${((i * 41_999) % 0x1000000).toString(16).padStart(6, "0")}`);
+    for (const hex of sent) {
+      const alone = freeNear(hex, []);
+      expect(alone.length, hex).toBeGreaterThan(0);
+      const lab = oklab(hex);
+      for (const o of alone)
+        expect(distance(oklab(o.hex), lab), hex).toBeGreaterThanOrEqual(
+          OFFER_MIN,
+        );
+      // Just inside the distance on each side, and right on it.
+      const r = SAME_DAY_DISTANCE * 0.999;
+      for (const [l, a, b] of [
+        [0, 0, 0],
+        [r, 0, 0],
+        [-r, 0, 0],
+        [0, r, 0],
+        [0, -r, 0],
+        [0, 0, r],
+        [0, 0, -r],
+      ] as [number, number, number][])
+        expect(
+          freeNear(hex, [
+            {
+              lab: { l: lab.l + l, a: lab.a + a, b: lab.b + b },
+              within: SAME_DAY_DISTANCE,
+            },
+          ]),
+          hex,
+        ).toEqual(alone);
+    }
+  });
+
+  it("goes further when the near ones are gone, and says nothing when all are", () => {
+    const near = freeNear("#808080", []);
+    const taken = near.map((o) => ({
+      lab: oklab(o.hex),
+      within: SAME_DAY_DISTANCE,
+    }));
+    const next = freeNear("#808080", taken);
+    expect(next.length).toBeGreaterThan(0);
+    for (const o of next)
+      for (const t of taken)
+        expect(distance(oklab(o.hex), t.lab)).toBeGreaterThanOrEqual(t.within);
+    expect(freeNear("#808080", [{ lab: oklab("#808080"), within: 2 }])).toEqual(
+      [],
     );
   });
 

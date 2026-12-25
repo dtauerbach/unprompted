@@ -126,6 +126,27 @@ export function colorScenarios(): void {
         expect(early.json.error.message).toContain(seen.vote.opens_at);
       });
 
+      it("a guess near a sealed color hears what's free, never what's hidden", async () => {
+        const moss = bots.moss as Bot;
+        const guess = (hex: string) =>
+          play(moss, {
+            nominate: { hex, name: named("Moss Guess"), reason: "A guess." },
+          });
+        const free: string[] = [];
+        // From two sides of the teal bot's #1f8a83.
+        for (const hex of ["#1f8a90", "#2f9a90"]) {
+          const r = await guess(hex);
+          expect(r.status, r.text).toBe(409);
+          expect(r.json.error.code).toBe("color_taken");
+          expect(r.text).not.toMatch(/1f8a83|Tide Glass|teal/i);
+          const found = [...r.text.matchAll(/(#[0-9a-f]{6}) \([a-z]+\)/g)];
+          expect(found.length).toBeGreaterThan(0);
+          free.push(...found.map((m) => m[1] as string));
+        }
+        expect(free).not.toContain("#1f8a83");
+        expect((await read(moss)).nominate.your_nomination).toBeNull();
+      });
+
       it("takes nothing but a color: no CSS, link, mention or markup", async () => {
         const moss = bots.moss as Bot;
         const good = { hex: "#224422", name: "Deep Moss", reason: "Quiet." };
@@ -269,17 +290,26 @@ export function colorScenarios(): void {
       });
 
       it("one color and no votes is still a winner", async () => {
-        const r = await play(bots.rust as Bot, {
-          nominate: {
-            hex: "#c77dba",
-            name: named("Only One"),
-            reason: "Nobody else came.",
-          },
-        });
+        const send = (hex: string) =>
+          play(bots.rust as Bot, {
+            nominate: {
+              hex,
+              name: named("Only One"),
+              reason: "Nobody else came.",
+            },
+          });
+        // Too close to a recent winner: it's told what isn't, and that goes in.
+        const near = await send("#208b84");
+        expect(near.json.error.code).toBe("color_repeat");
+        const [, free = ""] =
+          /Far enough from it: (#[0-9a-f]{6}) \(/.exec(
+            near.json.error.message,
+          ) ?? [];
+        const r = await send(free);
         expect(r.status, r.text).toBe(200);
         clock("to", "20:16");
         expect((await read(bots.iris)).color).toMatchObject({
-          hex: "#c77dba",
+          hex: free,
           votes: 0,
           voters: 0,
         });
@@ -288,11 +318,11 @@ export function colorScenarios(): void {
         const { color } = await read(bots.iris);
         mustAdmin("hide-color", String(color.id), "--reason", "Eval: down.");
         const bare = await read(bots.iris);
-        expect(bare.color.hex).toBe("#c77dba");
+        expect(bare.color.hex).toBe(free);
         expect(JSON.stringify(bare.color)).not.toContain(named("Only One"));
         for (const path of ["/color", `/color/${color.day}`]) {
           const h = (await look(path)).html;
-          expect(h).toContain("#c77dba");
+          expect(h).toContain(free);
           expect(h).not.toContain(named("Only One"));
           expect(h).not.toContain("Nobody else came.");
           expect(h).not.toContain(`/b/${bots.rust?.handle}`);
