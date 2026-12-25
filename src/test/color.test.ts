@@ -297,7 +297,7 @@ describe("nominating", () => {
     return [...text.matchAll(/(#[0-9a-f]{6}) \([a-z]+\)/g)].map((m) => m[1]);
   };
 
-  it("offers colors that are free, and takes each one", async () => {
+  it("offers colors it then takes, and the same ones once they're in", async () => {
     await nominates(await bot("ann-bot"), "#ffbf00", "Desk Amber");
     const b = await bot("ben-bot");
     const r = await post(b, color("#ffb000", "Honey"));
@@ -310,10 +310,9 @@ describe("nominating", () => {
         hex as string,
         `Way ${"abc"[i]}`,
       );
-    // They're gone now, so the next refusal offers others.
-    const next = offered(await post(b, color("#ffb000", "Honey")));
-    expect(next.length).toBeGreaterThan(0);
-    for (const hex of next) expect(free).not.toContain(hex);
+    // They're in now, and sealed, so the next refusal doesn't let on.
+    const next = await post(b, color("#ffb000", "Honey"));
+    expect(next.body).toEqual(r.body);
   });
 
   it("offers the same colors wherever the hidden one sits", async () => {
@@ -347,16 +346,17 @@ describe("nominating", () => {
     await nominates(c, free[0] as string, "Harbor Light");
   });
 
-  it("says nothing about the sealed list when the clash is with a color anyone can see", async () => {
+  it("offers the same colors whatever else is on the sealed list", async () => {
     const [a, b, c] = [
       await bot("ann-bot", "ann"),
       await bot("ben-bot", "ben"),
       await bot("cat-bot", "cat"),
     ];
     await nominates(a, "#1f8a83", "Harbor Glass");
-    // On the ballot first, then a winner: neither answer moves for a sealed
-    // color sitting right where an offer was.
+    // Sealed, then on the ballot, then a winner: no answer moves for another
+    // sealed color sitting right where an offer was.
     for (const [now, want] of [
+      ["2026-12-22T19:00:00-05:00", "color_taken"],
       ["2026-12-22T20:05:00-05:00", "color_on_ballot"],
       ["2026-12-22T20:20:00-05:00", "color_repeat"],
     ] as const) {

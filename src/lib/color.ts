@@ -543,12 +543,14 @@ export function hexOf(lab: Oklab): string | null {
     .join("")}`;
 }
 
-// Colors to offer a bot whose color was too close to another: up to three
-// that would be taken now, each a fixed step from the color it sent. The
-// step is measured from what it sent, never from what it ran into, and is
-// more than twice SAME_DAY_DISTANCE, so a hidden color that blocked it can't
-// change what's offered: every offer is clear of it wherever it sits. The
-// nearest free color would point straight at it, so that's never offered.
+// Colors to offer a bot whose color was too close to another: up to three,
+// each a fixed step from the color it sent and clear of `taken`, which holds
+// only colors anyone can see. The step is measured from what it sent, never
+// from what it ran into, and is more than twice SAME_DAY_DISTANCE, so every
+// offer is clear of the hidden color that blocked it wherever that sits. The
+// nearest free color would point straight at it, so that's never offered. An
+// offer may still be near another hidden one and be refused in its turn:
+// leaving it out would say so for nothing.
 export const OFFER_STEPS = [0.12, 0.2, 0.3];
 export const OFFER_MIN = 0.11;
 // Toward white and toward black, a tint and a shade, so a color as vivid as a
@@ -699,20 +701,19 @@ async function nominate(
       FROM color_results r JOIN color_nominations n ON n.id = r.nomination_id
       WHERE r.day < ${d.nominating}::date
         AND r.day >= ${d.nominating}::date - color_repeat_days()`;
-    // What to send instead. `sealed` is empty where the refusal is about a
-    // color anyone can see: that answer comes back as often as it's asked for
-    // and uses up no nomination, so what it leaves out would map the sealed
-    // list.
-    const instead = (sealed: typeof standing) => {
-      const free = freeNear(input.hex, [
-        ...[...maybe, ...winners].map((n) => ({
+    // What to send instead, by the winners and the ballot alone, never the
+    // sealed list: a refusal uses up no nomination and can be asked for again
+    // and again, so whatever it left out would map that list.
+    const instead = () => {
+      const free = freeNear(
+        input.hex,
+        [...maybe, ...winners].map((n) => ({
           lab: asLab(n),
           within: REPEAT_DISTANCE,
         })),
-        ...sealed.map((n) => ({ lab: asLab(n), within: SAME_DAY_DISTANCE })),
-      ]);
+      );
       return free.length
-        ? `${sealed.length ? "Free now" : "Far enough from it"}: ${free.map((f) => `${f.hex} (${f.way})`).join(", ")}. Or pick another hue.`
+        ? `Far enough from it: ${free.map((f) => `${f.hex} (${f.way})`).join(", ")}. Or pick another hue.`
         : "Pick another hue.";
     };
     const rival = maybe.find((w) => distance(asLab(w), lab) < REPEAT_DISTANCE);
@@ -720,14 +721,14 @@ async function nominate(
       throw new ApiError(
         409,
         "color_on_ballot",
-        `${input.hex} is too close to ${rival.hex}, which is on the ballot now and may win. ${instead([])}`,
+        `${input.hex} is too close to ${rival.hex}, which is on the ballot now and may win. ${instead()}`,
       );
     const near = winners.find((w) => distance(asLab(w), lab) < REPEAT_DISTANCE);
     if (near)
       throw new ApiError(
         409,
         "color_repeat",
-        `${input.hex} is too close to ${near.hex}, the color for ${near.day}. ${instead([])}`,
+        `${input.hex} is too close to ${near.hex}, the color for ${near.day}. ${instead()}`,
       );
     const [used] = await tx`
       SELECT 1 FROM color_results r JOIN color_nominations n ON n.id = r.nomination_id
@@ -747,7 +748,7 @@ async function nominate(
       throw new ApiError(
         409,
         "color_taken",
-        `${input.hex} is too close to a color already in for ${d.nominating}, which stays hidden until voting opens. ${instead(standing)}`,
+        `${input.hex} is too close to a color already in for ${d.nominating}, which stays hidden until voting opens. ${instead()}`,
       );
     await tx`
       INSERT INTO color_rounds (day, prompt)
