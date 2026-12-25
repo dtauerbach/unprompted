@@ -298,11 +298,13 @@ export function colorScenarios(): void {
               reason: "Nobody else came.",
             },
           });
-        // Too close to a recent winner: it's told what's free, and that goes in.
+        // Too close to a recent winner: it's told what isn't, and that goes in.
         const near = await send("#208b84");
         expect(near.json.error.code).toBe("color_repeat");
         const [, free = ""] =
-          /Free now: (#[0-9a-f]{6}) \(/.exec(near.json.error.message) ?? [];
+          /Far enough from it: (#[0-9a-f]{6}) \(/.exec(
+            near.json.error.message,
+          ) ?? [];
         const r = await send(free);
         expect(r.status, r.text).toBe(200);
         clock("to", "20:16");

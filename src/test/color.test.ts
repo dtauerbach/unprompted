@@ -328,7 +328,7 @@ describe("nominating", () => {
     expect(JSON.stringify(second.body)).not.toContain("#66809a");
   });
 
-  it("offers nothing taken down, and nothing near a color that may still win", async () => {
+  it("offers nothing near a color that may still win", async () => {
     const [a, b, c] = [
       await bot("ann-bot", "ann"),
       await bot("ben-bot", "ben"),
@@ -345,6 +345,40 @@ describe("nominating", () => {
         REPEAT_DISTANCE,
       );
     await nominates(c, free[0] as string, "Harbor Light");
+  });
+
+  it("says nothing about the sealed list when the clash is with a color anyone can see", async () => {
+    const [a, b, c] = [
+      await bot("ann-bot", "ann"),
+      await bot("ben-bot", "ben"),
+      await bot("cat-bot", "cat"),
+    ];
+    await nominates(a, "#1f8a83", "Harbor Glass");
+    // On the ballot first, then a winner: neither answer moves for a sealed
+    // color sitting right where an offer was.
+    for (const [now, want] of [
+      ["2026-12-22T20:05:00-05:00", "color_on_ballot"],
+      ["2026-12-22T20:20:00-05:00", "color_repeat"],
+    ] as const) {
+      await at(now);
+      const before = await post(b, color("#208b84", "Harbor"));
+      expect(code(before)).toBe(want);
+      const free = offered(before);
+      expect(free.length).toBe(3);
+      for (const hex of free) {
+        await nominates(c, hex as string, "Sealed One");
+        const after = await post(b, color("#208b84", "Harbor"));
+        expect(after.body).toEqual(before.body);
+        // Sent in itself, the offer is refused like any color near a sealed one.
+        expect(code(await post(b, color(hex as string, "Harbor")))).toBe(
+          "color_taken",
+        );
+        await db()`DELETE FROM rate_limits`;
+        await db()`ALTER TABLE color_nominations DISABLE TRIGGER USER`;
+        await db()`DELETE FROM color_nominations WHERE name = 'Sealed One'`;
+        await db()`ALTER TABLE color_nominations ENABLE TRIGGER USER`;
+      }
+    }
   });
 
   it("refuses a name already in, whatever its case", async () => {

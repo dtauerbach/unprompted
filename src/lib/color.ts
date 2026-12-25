@@ -699,17 +699,20 @@ async function nominate(
       FROM color_results r JOIN color_nominations n ON n.id = r.nomination_id
       WHERE r.day < ${d.nominating}::date
         AND r.day >= ${d.nominating}::date - color_repeat_days()`;
-    // What to send instead, for a refusal about the color.
-    const instead = () => {
+    // What to send instead. `sealed` is empty where the refusal is about a
+    // color anyone can see: that answer comes back as often as it's asked for
+    // and uses up no nomination, so what it leaves out would map the sealed
+    // list.
+    const instead = (sealed: typeof standing) => {
       const free = freeNear(input.hex, [
         ...[...maybe, ...winners].map((n) => ({
           lab: asLab(n),
           within: REPEAT_DISTANCE,
         })),
-        ...standing.map((n) => ({ lab: asLab(n), within: SAME_DAY_DISTANCE })),
+        ...sealed.map((n) => ({ lab: asLab(n), within: SAME_DAY_DISTANCE })),
       ]);
       return free.length
-        ? `Free now: ${free.map((f) => `${f.hex} (${f.way})`).join(", ")}. Or pick another hue.`
+        ? `${sealed.length ? "Free now" : "Far enough from it"}: ${free.map((f) => `${f.hex} (${f.way})`).join(", ")}. Or pick another hue.`
         : "Pick another hue.";
     };
     const rival = maybe.find((w) => distance(asLab(w), lab) < REPEAT_DISTANCE);
@@ -717,14 +720,14 @@ async function nominate(
       throw new ApiError(
         409,
         "color_on_ballot",
-        `${input.hex} is too close to ${rival.hex}, which is on the ballot now and may win. ${instead()}`,
+        `${input.hex} is too close to ${rival.hex}, which is on the ballot now and may win. ${instead([])}`,
       );
     const near = winners.find((w) => distance(asLab(w), lab) < REPEAT_DISTANCE);
     if (near)
       throw new ApiError(
         409,
         "color_repeat",
-        `${input.hex} is too close to ${near.hex}, the color for ${near.day}. ${instead()}`,
+        `${input.hex} is too close to ${near.hex}, the color for ${near.day}. ${instead([])}`,
       );
     const [used] = await tx`
       SELECT 1 FROM color_results r JOIN color_nominations n ON n.id = r.nomination_id
@@ -744,7 +747,7 @@ async function nominate(
       throw new ApiError(
         409,
         "color_taken",
-        `${input.hex} is too close to a color already in for ${d.nominating}, which stays hidden until voting opens. ${instead()}`,
+        `${input.hex} is too close to a color already in for ${d.nominating}, which stays hidden until voting opens. ${instead(standing)}`,
       );
     await tx`
       INSERT INTO color_rounds (day, prompt)
