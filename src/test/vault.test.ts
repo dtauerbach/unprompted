@@ -20,6 +20,7 @@ import {
   nameFrom,
   PRACTICE,
   Stop,
+  typedIn,
   USES,
 } from "../../scripts/vault";
 
@@ -41,6 +42,7 @@ class World {
   lines: string[] = [];
   bodiesRead: string[] = [];
   lasts: unknown = 600;
+  most: unknown = 600;
   hidden: unknown = false;
   // Says yes to a save and keeps nothing, as when it waits for approval.
   parks = false;
@@ -91,12 +93,21 @@ class World {
       return this.answer(where, 200, {
         accessToken: PASS,
         expiresIn: this.lasts,
+        accessTokenMaxTTL: this.most,
       });
     }
     if (auth !== `Bearer ${PASS}`) return this.answer(where, 401, {});
     const name = url.pathname.split("/").pop() as string;
     if (method === "GET") {
-      expect(url.searchParams.get("projectId")).toBe(PROJECT);
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        projectId: PROJECT,
+        environment: "dev",
+        secretPath: "/",
+        type: "shared",
+        viewSecretValue: expect.stringMatching(/^(true|false)$/),
+        expandSecretReferences: "false",
+        includeImports: "false",
+      });
       const secretValue = this.secrets.get(name);
       if (!secretValue) return this.answer(where, 404, { message: MADE });
       return this.answer(where, 200, {
@@ -105,7 +116,14 @@ class World {
     }
     expect(method).toBe("POST");
     const sent = JSON.parse(String(init.body));
-    expect(sent.projectId).toBe(PROJECT);
+    expect(sent).toEqual({
+      projectId: PROJECT,
+      environment: "dev",
+      secretPath: "/",
+      type: "shared",
+      secretValue: MADE,
+      secretComment: expect.any(String),
+    });
     if (this.racer) this.secrets.set(name, this.racer);
     if (this.secrets.has(name)) return this.answer(where, 400, {});
     if (!this.parks) this.secrets.set(name, sent.secretValue);
@@ -209,6 +227,12 @@ describe("create", () => {
     expect(w.posts()).toEqual([]);
   });
 
+  it("says so when the project has no such environment", async () => {
+    w.force.set(`POST ${at("SLACK_KEY")}`, [404]);
+    expect(await w.run(["create", "SLACK_KEY"])).toBe(1);
+    expect(w.said()).toContain("no environment with the slug dev");
+  });
+
   it("finds a save whose answer was lost, and asks only once", async () => {
     w.losesAnswer = true;
     expect(await w.run(["create", "SLACK_KEY"])).toBe(0);
@@ -265,6 +289,18 @@ describe("use", () => {
       expect(w.lines).toHaveLength(1);
       hides(w.said());
     }
+  });
+
+  it("gives a use no way to print", async () => {
+    w.secrets.set("SLACK_KEY", KEPT);
+    let given: string[] = [];
+    await w.run(["use", "SLACK_KEY"], {
+      SLACK_KEY: async (_, io) => {
+        given = Object.keys(io);
+        return "ok";
+      },
+    });
+    expect(given).toEqual(["f", "sleep"]);
   });
 
   it("passes on a use's own reason for stopping", async () => {
@@ -388,7 +424,16 @@ describe("getting in", () => {
       expect(await w.run(["create", "SLACK_KEY"])).toBe(1);
       expect(w.said()).toContain("longer than 15 minutes");
     }
+    w.lasts = 600;
+    for (const most of [2_592_000, 901, 0, "600"]) {
+      w.most = most;
+      w.lines = [];
+      expect(await w.run(["create", "SLACK_KEY"])).toBe(1);
+      expect(w.said()).toContain("longer than 15 minutes");
+    }
     expect(w.secrets.size).toBe(0);
+    w.most = undefined;
+    expect(await w.run(["create", "SLACK_KEY"])).toBe(0);
   });
 });
 
@@ -425,25 +470,45 @@ describe("what it's asked", () => {
   });
 });
 
+describe("what was typed", () => {
+  const typed = (event: string) => {
+    const path = join(dir, "event.json");
+    writeFileSync(path, event);
+    return typedIn(path);
+  };
+
+  it("comes from GitHub's file", () => {
+    const from = (inputs: unknown) => typed(JSON.stringify({ inputs }));
+    expect(from({ what: "create", name: "A_B" })).toEqual(["create", "A_B"]);
+    expect(from({ what: "use" })).toEqual(["use", ""]);
+    // Practice has no name to give, so one typed with it is left alone.
+    expect(from({ what: "practice", name: "A_B" })).toEqual(["practice"]);
+  });
+
+  it("is nothing when the file isn't as expected", () => {
+    expect(typedIn(undefined)).toEqual([]);
+    expect(typedIn(join(dir, "missing"))).toEqual([]);
+    for (const event of ["", "null", "{}", '{"inputs":null}', KEPT])
+      expect(typed(event)).toEqual([]);
+  });
+});
+
 // The script itself, as the job runs it, so what Node prints counts too.
 describe("run for real", () => {
-  const start = (args: string[], fake: string) => {
+  const start = (inputs: Record<string, string>, fake: string) => {
+    const event = join(dir, "event.json");
+    writeFileSync(event, JSON.stringify({ inputs }));
     const pre = join(dir, "fake.mjs");
     writeFileSync(pre, fake);
     return spawnSync(
       process.execPath,
-      [
-        "--experimental-strip-types",
-        "--import",
-        pre,
-        "scripts/vault.ts",
-        ...args,
-      ],
+      ["--experimental-strip-types", "--import", pre, "scripts/vault.ts"],
       {
         encoding: "utf8",
         env: {
           PATH: process.env.PATH,
           ...w.env,
+          GITHUB_EVENT_PATH: event,
         } as unknown as NodeJS.ProcessEnv,
       },
     );
@@ -468,7 +533,8 @@ describe("run for real", () => {
         const secretValue = saved.get(u.pathname);
         return secretValue ? json({ secret: { secretValue, secretValueHidden: false } }) : json({}, 404);
       };`;
-    const runs = [start(["practice"], fake), start(["practice"], fake)];
+    const practice = { what: "practice", name: "" };
+    const runs = [start(practice, fake), start(practice, fake)];
     const made = readFileSync(out, "utf8").trim().split("\n");
     expect(new Set(made).size).toBe(2);
     for (const m of made) expect(m).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -482,11 +548,47 @@ describe("run for real", () => {
 
   it("says nothing of a surprise", () => {
     const r = start(
-      ["practice"],
+      { what: "practice" },
       `globalThis.fetch = async () => ({ status: 200, json: async () => ({ value: ${JSON.stringify(note)} }) });
        JSON.stringify = () => { throw new Error(${JSON.stringify(KEPT)}); };`,
     );
     expect(r.stdout).toContain("something I didn't expect");
+    expect(r.status).toBe(1);
+    hides(r.stdout + r.stderr);
+  });
+
+  it("says nothing of what a lost line said", () => {
+    const r = start(
+      { what: "practice" },
+      `globalThis.setTimeout = (f) => { queueMicrotask(f); return { unref() {} }; };
+       globalThis.fetch = async (url) => {
+         if (String(url).includes("githubusercontent.com")) return new Response(JSON.stringify({ value: ${JSON.stringify(note)} }));
+         throw new Error(${JSON.stringify(`${KEPT} ${PASS}`)}, { cause: ${JSON.stringify(KEPT)} });
+       };`,
+    );
+    expect(r.stdout).toContain("Infisical didn't answer");
+    expect(r.status).toBe(1);
+    hides(r.stdout + r.stderr);
+  });
+
+  it("says nothing of what fails on its own, outside the run", () => {
+    for (const how of [
+      `Promise.reject(new Error(${JSON.stringify(KEPT)}))`,
+      `setImmediate(() => { throw new Error(${JSON.stringify(KEPT)}); })`,
+    ]) {
+      const r = start(
+        { what: "practice" },
+        `globalThis.fetch = () => { ${how}; return new Promise((r) => setTimeout(r, 5000)); };`,
+      );
+      expect(r.stdout).toContain("something I didn't expect");
+      expect(r.status).toBe(1);
+      hides(r.stdout + r.stderr);
+    }
+  });
+
+  it("never repeats a secret pasted where the name goes", () => {
+    const r = start({ what: "create", name: KEPT }, "");
+    expect(r.stdout).toContain("Give a name in capitals");
     expect(r.status).toBe(1);
     hides(r.stdout + r.stderr);
   });
@@ -515,16 +617,20 @@ describe("the workflow", () => {
     expect(y).toContain("cancel-in-progress: false");
   });
 
-  it("installs nothing, and passes what's typed as a variable", () => {
+  it("installs nothing, and puts what's typed nowhere it would be printed", () => {
     expect(y.match(/uses: .*/g)).toEqual([
       "uses: actions/checkout@v4",
       "uses: actions/setup-node@v4",
     ]);
     expect(y).not.toMatch(/npm |npx /);
-    const shell = y.slice(y.indexOf("run: |"));
-    expect(shell).not.toContain("${{");
-    // Nor does a name show in the list of runs, before it's been checked.
-    expect(/run-name:.*/.exec(y)?.[0]).not.toContain("inputs.name");
+    expect(y.match(/ run: .*/g)).toEqual([
+      " run: node --experimental-strip-types scripts/vault.ts",
+    ]);
+    // GitHub prints a step's variables and command, and lists each run's name.
+    expect(Array.from(y.matchAll(/\$\{\{(.*?)\}\}/g), (m) => m[1])).toEqual([
+      " inputs.what ",
+    ]);
+    expect(y).not.toMatch(/inputs(\.|\[["'])name|event\.inputs/);
   });
 
   it("names one identity and one project, each by its own id", () => {

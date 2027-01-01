@@ -240,6 +240,7 @@ describe("auto-merge: what it changes", () => {
       "scripts/preview-branches.ts",
       "scripts/change-password.ts",
       "scripts/vault.ts",
+      "docs/VAULT.md",
       "src/lib/preview-base.ts",
       "src/lib/migrations.ts",
       "src/lib/deploy-db.ts",

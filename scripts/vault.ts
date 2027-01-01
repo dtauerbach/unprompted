@@ -18,7 +18,7 @@
 // name a place of its own.
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const SECOND = 1_000;
@@ -47,8 +47,12 @@ export class Stop extends Error {}
 // What each secret is for: the whole list of places one can go. A use does one
 // fixed thing with the secret and says only whether it worked. It never puts
 // the secret in its answer, in an error or in an address. A new use is a new
-// entry here, so it's a pull request a person reads.
-export type Use = (secret: string, io: Io) => Promise<string>;
+// entry here, so it's a pull request a person reads. It's given no way to print:
+// what it answers is looked at first.
+export type Use = (
+  secret: string,
+  io: Pick<Io, "f" | "sleep">,
+) => Promise<string>;
 export const USES: Readonly<Record<string, Use>> = {
   // Signs a fixed line and checks it, which needs the real secret and sends it
   // nowhere.
@@ -78,6 +82,18 @@ export function nameFrom(value: string | undefined): string {
   if (value.length > 64)
     throw new Stop("That name is over 64 characters. Nothing was done.");
   return value;
+}
+
+// What was typed on the Actions page, from the file GitHub keeps it in. A
+// step's variables and its command are printed in the log before it runs, so
+// what was typed is in neither: it could be a secret pasted in the wrong box.
+export function typedIn(path: string | undefined): string[] {
+  try {
+    const { what, name } = JSON.parse(readFileSync(path ?? "", "utf8")).inputs;
+    return what === "practice" ? [what] : [String(what), String(name ?? "")];
+  } catch {
+    return [];
+  }
 }
 
 export type Ask =
@@ -221,7 +237,11 @@ export class Vault {
         `Infisical didn't let this job in (${status}). Nothing was done. Its identity needs OIDC Auth with the subject ${subjectOf(note)} and the audience ${AUDIENCE}.`,
       );
     const lasts = field(body, "expiresIn");
-    if (typeof lasts !== "number" || !(lasts > 0 && lasts <= LONGEST_PASS))
+    // How far it can be renewed, where Infisical says so. 0 is for ever.
+    const most = field(body, "accessTokenMaxTTL") ?? lasts;
+    const short = (s: unknown) =>
+      typeof s === "number" && s > 0 && s <= LONGEST_PASS;
+    if (!short(lasts) || !short(most))
       throw new Stop(
         "Infisical gives this job a pass for longer than 15 minutes. Nothing was done. Set the identity's Access Token TTL and Access Token Max TTL to 600.",
       );
@@ -295,6 +315,11 @@ export class Vault {
       },
       { tries: 1 },
     );
+    // A name that's free and a place that isn't there look the same until now.
+    if (status === 404)
+      throw new Stop(
+        `Infisical didn't save ${name}: the project has no environment with the slug ${ENVIRONMENT}.`,
+      );
     if (status >= 400 && !passing(status))
       throw new Stop(
         `Infisical didn't save ${name} (${status}). Check that the job's identity has the role Member in the project.`,
@@ -335,7 +360,7 @@ async function use(vault: Vault, name: string, io: Io, uses: typeof USES) {
   const secret = await vault.read(name);
   let said: string;
   try {
-    said = await act(secret, io);
+    said = await act(secret, { f: io.f, sleep: io.sleep });
   } catch (e) {
     said = e instanceof Stop ? e.message : "";
     if (!said || said.includes(secret))
@@ -399,8 +424,14 @@ export async function main(
 
 const invoked =
   process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
-if (invoked)
-  main(process.argv.slice(2), process.env, {
+if (invoked) {
+  // Node would print what was thrown.
+  for (const surprise of ["uncaughtException", "unhandledRejection"])
+    process.on(surprise, () => {
+      console.log("Stopped by something I didn't expect.");
+      process.exit(1);
+    });
+  main(typedIn(process.env.GITHUB_EVENT_PATH), process.env, {
     f: fetch,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     log: (line) => console.log(line),
@@ -408,3 +439,4 @@ if (invoked)
   }).then((code) => {
     process.exitCode = code;
   });
+}

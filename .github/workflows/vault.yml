@@ -52,8 +52,6 @@ jobs:
       - env:
           VAULT_IDENTITY_ID: b5cedeac-ab55-43ed-991a-c3f25e8f23bb
           VAULT_PROJECT_ID: 0b11d1fb-c03e-4334-b704-f5d4c33f7f5d
-          WHAT: ${{ inputs.what }}
-          NAME: ${{ inputs.name }}
-        run: |
-          if [ "$WHAT" = practice ]; then set -- practice; else set -- "$WHAT" "$NAME"; fi
-          node --experimental-strip-types scripts/vault.ts "$@"
+        # The script reads what was typed from GitHub's own file: a variable or a
+        # command here would be printed before the script could check it.
+        run: node --experimental-strip-types scripts/vault.ts

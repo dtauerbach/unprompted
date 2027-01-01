@@ -79,6 +79,7 @@ export const POLICY = {
     /^LICENSE/i,
     /^COPYING/i,
     /^(CONTRIBUTING|SECURITY|AGENTS|CLAUDE)\.md$/,
+    /^docs\/VAULT\.md$/,
     /^vercel\.json$/,
     /^next\.config\.[cm]?[jt]s$/,
     /^postcss\.config\.[cm]?[jt]s$/,

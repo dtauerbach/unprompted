@@ -10,7 +10,7 @@ Keys that everyone in the project may see and use. Someone who can open a projec
 
 The Vault job, on the repository's Actions page, is for secrets that no one has to look at. Its owner starts it, from main.
 
-- **practice** makes a secret nothing depends on, signs a line with it and checks the signature. Run it after any change to the setup.
+- **practice** makes a secret nothing depends on, signs a line with it and checks the signature. Run it after any change to the setup. It makes the secret only if it isn't there, so to check that the job can still save one, delete `VAULT_PRACTICE` in Infisical first.
 - **create** makes a random secret and saves it under the name you give. It never replaces one that's there.
 - **use** reads a secret and does the one thing that `USES` in `scripts/vault.ts` says it's for.
 
