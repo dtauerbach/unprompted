@@ -9,9 +9,9 @@
 // comment (`performed_via_github_app`), where no one can set it by hand:
 //
 //   - Dot opens pull requests through ChatGPT's Codex connector.
-//   - Duet reviews them, with Fable, through the Claude app, and posts the
-//     verdict as a comment naming the head commit it read and the main
-//     commit it read it against.
+//   - Duet reviews them through the Claude app, and posts the verdict as a
+//     comment naming the head commit it read and the main commit it read it
+//     against. Which model does the review is not this file's business.
 //
 // So a pull request merges here only when the maintainer's account opened
 // it through an author app, on a branch of this repo (a stranger can only
@@ -110,10 +110,12 @@ export const POLICY = {
   runMaxHours: 48,
 } as const;
 
-// The verdict is a comment's first line, and its only verdict line.
+// The verdict is a comment's first line, and its only verdict line. One with
+// a name in front, as verdicts had until January 2027, never reads as clean:
+// it still holds a pull request back, and it can't let one through.
 export const VERDICT_LINE =
-  /^Fable review: (clean|findings) at ([0-9a-f]{40}) on ([0-9a-f]{40})$/;
-const ANY_VERDICT = /^\s*>?\s*Fable review:/m;
+  /^(Review|\w+ review): (clean|findings) at ([0-9a-f]{40}) on ([0-9a-f]{40})$/;
+const ANY_VERDICT = /^\s*>?\s*(?:Review|\w+ review):/m;
 
 export type App = { slug: string } | null | undefined;
 
@@ -242,18 +244,22 @@ function firstLine(body: string): string {
 
 // Reads one comment's verdict. A body whose first line isn't exactly a
 // verdict says nothing; one that holds a second verdict line anywhere
-// (quoted or not), or was edited, reads as findings.
+// (quoted or not), names a reviewer, or was edited, reads as findings.
 export function parseVerdict(
   c: CommentFacts,
 ): (Verdict & { head: string }) | null {
   const m = VERDICT_LINE.exec(firstLine(c.body));
   if (!m) return null;
   const rest = c.body.split(/\r?\n/).slice(1).join("\n");
-  const clean = m[1] === "clean" && unedited(c) && !ANY_VERDICT.test(rest);
+  const clean =
+    m[1] === "Review" &&
+    m[2] === "clean" &&
+    unedited(c) &&
+    !ANY_VERDICT.test(rest);
   return {
     kind: clean ? "clean" : "findings",
-    head: m[2] ?? "",
-    base: m[3] ?? "",
+    head: m[3] ?? "",
+    base: m[4] ?? "",
   };
 }
 
