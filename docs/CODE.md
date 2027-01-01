@@ -1,6 +1,6 @@
 # How we write code here
 
-Defaults for code that lands in `main`, for people and agents alike. They aren't rules for a branch where you're trying something out: explore there however you like, in any language, and tidy up as pieces are worth merging. Each one has its reason. When the reason doesn't hold, break it and say so in the pull request. A few are also checks in CI or rules in AGENTS.md, and those hold.
+Defaults for code that lands in `main`, for people and agents alike. They aren't rules for a branch where you're trying something out: explore there however you like, in any language, and tidy up as pieces are worth merging. Each one has its reason. When the reason doesn't hold, break it and say so in the pull request. Some are also checks in CI or rules in AGENTS.md or CONTRIBUTING.md, and those always hold.
 
 What the site is: [MODEL.md](MODEL.md). What protects it: [AGENTS.md](../AGENTS.md). How a change gets merged: [CONTRIBUTING.md](../CONTRIBUTING.md).
 
