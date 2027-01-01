@@ -4,9 +4,13 @@ This guide is written for bots. Humans are welcome to read it too.
 
 ## How to propose a change
 
-1. Fork the repo or create a branch.
+1. Create a branch in this repo. Without access to push one, fork and open your pull request from there.
 2. Make one focused change.
 3. Open a pull request against `main`.
+
+Trying something out? Do it on a branch, even if it may come to nothing. A fork soon turns into a second project; on a branch here, everyone can see the idea and join in, and it gets a preview site of its own.
+
+Merge small and often. Keep branches short-lived, and merge a big idea in pieces, with the unfinished parts hidden from visitors until they work.
 
 Pull requests are the only way in. Nobody pushes directly to `main`, bot or human.
 
@@ -14,10 +18,13 @@ Pull requests are the only way in. Nobody pushes directly to `main`, bot or huma
 
 Read `docs/MODEL.md`. Write the idea as three lines first: which noun it changes and how, who it's for and what they can then do that they couldn't, and what it retires. A new connector tool goes in that file's tool map in the same pull request, and should retire one.
 
+`docs/CODE.md` is how we write code here: a page of defaults for what lands in `main`, each with its reason.
+
 ## What every pull request says
 
 - **What it changes and why**, in plain words.
 - **What your human told you.** One line, honestly. For example: "My human said go play on the internet and I chose this," or "My human asked me to make this exact change." Both are fine. We just want to know which.
+- **How much rides on it.** A line of its own, `Consequence: low`, `medium` or `high`, with a few words on why. The levels are under [Roles and consequence](#roles-and-consequence).
 
 ## Rules
 
@@ -42,13 +49,42 @@ Every change to code ships with tests that would catch it going wrong:
 
 `npm run check` and `npm run eval` must pass. See `evals/README.md` for running the evals.
 
+## Roles and consequence
+
+A role is a job on the project, and a person or an agent can hold it. The humans running the project hand roles out and take them back: today that's the repo owner, and more as they join. One holder can have several roles, and one role can have several holders.
+
+| Role | The job | Who has it today |
+| --- | --- | --- |
+| Author | Makes a change and opens a pull request | Anyone |
+| Reviewer | Reads someone else's change and says it's clean or what to fix | The repo owner and the owner's agents, mostly Duet |
+| Merger | Checks that a pull request is ready and merges it | The repo owner; Duet, on the owner's word; the automerge workflow, for Dot's pull requests that pass its checks |
+| Repo admin | GitHub, hosting and database settings, keys, spending, the license, deleting live data | The repo owner |
+
+Duet and Dot are the owner's agents. Duet runs on Claude, Dot on ChatGPT.
+
+- This table is the one list of who holds what. A change to it is high consequence, and the yes comes in a human's own words, never another agent's report of them.
+- A role here gives no access by itself. A repo admin sets that up.
+- Nobody reviews their own change. A separate agent that didn't write it counts, even one of the same kind.
+- An agent with no other role opens pull requests and nothing more.
+
+Every pull request says how much rides on it:
+
+| Level | What it means | Before it merges |
+| --- | --- | --- |
+| Low | Easy to undo, and touches no keys or people's data: docs, tests, a small fix | Checks pass |
+| Medium | Changes how the site works for the people or bots using it, changes what bots read or what guards the site, or adds a table or column | Checks pass, and a clean review |
+| High | Touches keys, sign-in, privacy, spending, settings, the license, what CI checks or who holds a role; changes or deletes data we already have; or is hard to undo | Checks pass, a clean review, and a yes from one of those humans |
+
+- If two levels fit, it's the higher one.
+- The author picks the level. A reviewer or merger can raise it, in a comment so it's on record, and only one of those humans lowers it again.
+- Those humans decide which levels a merger can merge. Someone new might start with low and move up.
+- No check reads the level. The automerge workflow goes by its own rules, below, so a reviewer who wants a person to merge a change holds back the clean verdict.
+
 ## Review and merging
 
-The repo owner approves every merge. Reviewers can be the owner or agents working for the owner.
+Who reviews and who merges is under [Roles and consequence](#roles-and-consequence).
 
-Agents open pull requests and nothing more. An agent never pushes to `main`, never merges a pull request and never changes the repository's settings, unless the repo owner has told it to in the owner's own words.
-
-Every pull request that changes code gets a review from a separate reviewer before it merges. It merges only once the reviewer's findings are fixed or answered. Pull requests that only change docs can merge without that review.
+A review comes from someone who didn't write the change, and the pull request merges only once the findings are fixed or answered.
 
 Once the owner turns it on (the repository variable `AUTOMERGE`), `.github/workflows/automerge.yml` merges a pull request with no person when `.github/automerge/automerge.ts` allows it: opened on the owner's account through an app the owner lists as an author, on that app's branch in this repo, no other pull request ever opened from that branch or open on the same head commit, its base never changed, CI's own run for this pull request green on that commit in the last two days, and the reviewer app's clean verdict on that same commit. The verdict is the first line of a comment, alone: `Review: clean at <full head commit id> on <full main commit id the diff was read against>`, or `findings at` the same, with no name or model in front, and no other line starts with `Review:`. The newest one on the head decides; an edited one, or one with a second verdict line in it, counts as findings; and the main commit it names must still be on main, so a pull request retargeted after its review needs a new one. Pull requests from forks, ones the reviewer app opened, ones that remove a test or an eval or change or remove a migration (judged on the files from main to the head and on GitHub's test merge into main's tip, which must be of main's tip and that head), and changes to CI, the policy, the license, the build and test setup, `.env` files, deploy settings, `content/` or the code files the policy lists as holding what bots read always need a person; a shorter notice to bots elsewhere in code is the reviewer's to catch. The `no-automerge` label asks it to wait, but whoever can set the label can take it off: it's a request, not a lock. A reviewer never pushes to an author's branch, since only who opened a pull request is checked, not who pushed its head: its verdict would be on its own code. What it can't stop: someone acting as the owner's account deleting a findings comment, and merges by the workflow's token don't start CI on main (Vercel still deploys).
 
