@@ -1,0 +1,59 @@
+name: Vault
+run-name: "Vault: ${{ inputs.what }}"
+
+# Makes a random secret in the shared vault, or uses one for the thing it's
+# for, without anyone seeing it. Started by hand from the Actions page, never on
+# its own. See scripts/vault.ts for what each choice does, and docs/VAULT.md for
+# what belongs in the vault.
+#
+# It holds no secret of its own. Infisical lets it in by GitHub's signed word
+# that the run is this repository's main branch, so only code on main gets in.
+# The two ids below aren't secrets: they name the identity and the project.
+
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: What to do
+        type: choice
+        options: [practice, create, use]
+        default: practice
+      name:
+        description: "For create and use: the secret's name, such as SLACK_SIGNING_KEY. Public, so never the secret itself"
+        type: string
+        required: false
+
+permissions: {}
+
+# One at a time, and never cut off between saving a secret and checking it.
+concurrency:
+  group: vault
+  cancel-in-progress: false
+
+jobs:
+  vault:
+    if: >-
+      github.actor == github.repository_owner
+      && github.triggering_actor == github.repository_owner
+      && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # To ask GitHub for the signed word, not to write anything.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          VAULT_IDENTITY_ID: ""
+          VAULT_PROJECT_ID: ""
+          WHAT: ${{ inputs.what }}
+          NAME: ${{ inputs.name }}
+        run: |
+          if [ "$WHAT" = practice ]; then set -- practice; else set -- "$WHAT" "$NAME"; fi
+          node --experimental-strip-types scripts/vault.ts "$@"

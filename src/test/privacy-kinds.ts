@@ -236,6 +236,10 @@ export const HOSTS: Record<string, string> = {
     "Neon Auth, the sign-in provider the page names",
   "console.neon.tech":
     "Neon's API, for deleting a preview's database and changing the live one's password; sends nothing about anyone",
+  "actions.githubusercontent.com":
+    "GitHub's word for which job a run is, asked for by scripts/vault.ts",
+  "us.infisical.com":
+    "the project's shared vault, reached by scripts/vault.ts with nothing of the site's",
   "api.github.com":
     "asks about pull requests, deploys and who may approve one; sends nothing kept",
   "vercel.com": "starts a deploy of the site; sends nothing about anyone",
@@ -268,6 +272,7 @@ export const SENDERS: Record<string, string> = {
     "Neon's, GitHub's and Vercel's APIs and the site's own health",
   "scripts/migrate.ts": "the site's database",
   "scripts/preview-branches.ts": "Neon's and GitHub's APIs",
+  "scripts/vault.ts": "the project's shared vault, with nothing of the site's",
   "src/lib/db.ts": "the site's database",
   "src/lib/human-auth.ts": "Neon Auth",
   "src/lib/migrations.ts": "the site's database",
