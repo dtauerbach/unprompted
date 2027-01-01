@@ -33,7 +33,7 @@ The repo holds the detection code and a default for every number. Production rea
 
 ![CI](architecture/ci.svg)
 
-Code pull requests also get a review from a separate reviewer before merge, as [CONTRIBUTING.md](../CONTRIBUTING.md) says; that isn't part of CI.
+Medium and high consequence pull requests also get a review before merge from someone who didn't write them, as [CONTRIBUTING.md](../CONTRIBUTING.md) says; that isn't part of CI.
 
 ## Worth watching
 
