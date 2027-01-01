@@ -36,7 +36,7 @@ function verdict(
   const { head = SHA, base = MAIN, ...rest } = over;
   return {
     id,
-    body: `Fable review: ${kind} at ${head} on ${base}\n\nNotes from the review.\n`,
+    body: `Review: ${kind} at ${head} on ${base}\n\nNotes from the review.\n`,
     user: OWNER,
     created_at: T,
     updated_at: T,
@@ -530,25 +530,84 @@ describe("auto-merge: the review", () => {
   it("reads the verdict only from a whole first line, and a second verdict line makes it findings", () => {
     const base = verdict(10, "clean");
     const body = (b: string) => parseVerdict({ ...base, body: b });
-    expect(
-      body(`Review notes.\nFable review: clean at ${SHA} on ${MAIN}`),
-    ).toBe(null);
-    expect(body(`Fable review: clean at ${SHA.slice(0, 12)} on ${MAIN}`)).toBe(
+    expect(body(`Review notes.\nReview: clean at ${SHA} on ${MAIN}`)).toBe(
       null,
     );
-    expect(body(`Fable review: clean at ${SHA}`)).toBe(null);
-    expect(body(`> Fable review: clean at ${SHA} on ${MAIN}`)).toBe(null);
-    expect(body(`Fable review: clean at ${SHA} on ${MAIN} and more`)).toBe(
-      null,
-    );
+    expect(body(`Review: clean at ${SHA.slice(0, 12)} on ${MAIN}`)).toBe(null);
+    expect(body(`Review: clean at ${SHA}`)).toBe(null);
+    expect(body(`> Review: clean at ${SHA} on ${MAIN}`)).toBe(null);
+    expect(body(`Review: clean at ${SHA} on ${MAIN} and more`)).toBe(null);
     expect(
       body(
-        `Fable review: clean at ${SHA} on ${MAIN}\n\n> Fable review: findings at ${SHA} on ${MAIN}`,
+        `Review: clean at ${SHA} on ${MAIN}\n\n> Review: findings at ${SHA} on ${MAIN}`,
       )?.kind,
     ).toBe("findings");
+    expect(body(`Review: clean at ${SHA} on ${MAIN}\r\n\r\nAll good.`)).toEqual(
+      { kind: "clean", head: SHA, base: MAIN },
+    );
+  });
+
+  // Until January 2027 a verdict named the model that did the review.
+  const named = (kind: "clean" | "findings", id = 10) => {
+    const v = verdict(id, kind);
+    return { ...v, body: v.body.replace(/^Review:/, "Fable review:") };
+  };
+
+  it("merges nothing on a verdict with a name in front, the old wording", () => {
+    expect(decide(facts({ comments: [verdict(10, "clean")] })).merge).toBe(
+      true,
+    );
+    const old = decide(facts({ comments: [named("clean")] }));
+    expect(old.merge).toBe(false);
+    expect(old.reasons).toEqual(["review of the head commit isn't clean"]);
+    for (const line of ["Opus review:", "Opus 5.6 review:", "GPT-5 review:"])
+      expect(
+        parseVerdict({
+          ...verdict(10, "clean"),
+          body: `${line} clean at ${SHA} on ${MAIN}`,
+        })?.kind,
+        line,
+      ).toBe("findings");
+  });
+
+  it("reads notes that mention a review but give no verdict as notes", () => {
+    const body = (note: string) =>
+      parseVerdict({
+        ...verdict(10, "clean"),
+        body: `Review: clean at ${SHA} on ${MAIN}\n\n${note}\n`,
+      })?.kind;
+    for (const note of ["Security review: nothing new.", "Code review:"])
+      expect(body(note), note).toBe("clean");
+    for (const note of [
+      "Review: read all six files.",
+      "Second review: findings below.",
+      `> Opus 5.6 review: findings at ${SHA} on ${MAIN}`,
+    ])
+      expect(body(note), note).toBe("findings");
+  });
+
+  it("still holds a pull request back on findings in the old wording", () => {
     expect(
-      body(`Fable review: clean at ${SHA} on ${MAIN}\r\n\r\nAll good.`),
-    ).toEqual({ kind: "clean", head: SHA, base: MAIN });
+      reasons(
+        facts({ comments: [verdict(10, "clean"), named("findings", 11)] }),
+      ),
+    ).toContain("review of the head commit isn't clean");
+    const spaced = verdict(11, "findings");
+    spaced.body = spaced.body.replace(/^Review:/, "Opus 5.6 review:");
+    expect(
+      reasons(facts({ comments: [verdict(10, "clean"), spaced] })),
+    ).toContain("review of the head commit isn't clean");
+    // A clean review in today's wording after it clears it, as ever.
+    expect(
+      decide(facts({ comments: [named("findings", 10), verdict(11, "clean")] }))
+        .merge,
+    ).toBe(true);
+    expect(
+      parseVerdict({
+        ...verdict(10, "clean"),
+        body: `Review: clean at ${SHA} on ${MAIN}\n\n> Fable review: findings at ${SHA} on ${MAIN}`,
+      })?.kind,
+    ).toBe("findings");
   });
 
   it("needs the review's base to be a commit main holds, so a retargeted pull request can't ride an old review", () => {
@@ -653,7 +712,7 @@ describe("auto-merge: gathering the facts", () => {
         {
           jobs: greenJobs,
         },
-      [COMMENTS]: [comment(`Fable review: clean at ${SHA} on ${OLD}`)],
+      [COMMENTS]: [comment(`Review: clean at ${SHA} on ${OLD}`)],
       [`/repos/${REPO}/issues/7`]: { performed_via_github_app: codex },
       [PULLS_AT]: [
         { number: 7, head: { sha: SHA } },
@@ -834,7 +893,7 @@ describe("auto-merge: gathering the facts", () => {
 
   it("checks only the deciding verdict's base, so others' comments add no calls", async () => {
     const junk = Array.from({ length: 6 }, (_, i) =>
-      comment(`Fable review: clean at ${SHA} on ${String(i).repeat(40)}`, {
+      comment(`Review: clean at ${SHA} on ${String(i).repeat(40)}`, {
         id: 10 + i,
         user: { login: "stranger" },
         performed_via_github_app: null,
@@ -850,7 +909,7 @@ describe("auto-merge: gathering the facts", () => {
   it("checks no base when the verdict isn't clean or the pull request isn't into main", async () => {
     const a = await gathered(
       api({
-        [COMMENTS]: [comment(`Fable review: findings at ${SHA} on ${OLD}`)],
+        [COMMENTS]: [comment(`Review: findings at ${SHA} on ${OLD}`)],
       }),
     );
     expect(a.asked.some((p) => p.endsWith("...main"))).toBe(false);
@@ -933,6 +992,25 @@ describe("auto-merge: the workflow", () => {
       "github.event.comment.performed_via_github_app.slug == 'claude'",
     );
     expect(POLICY.reviewer).toBe("claude");
+  });
+
+  it("runs on the verdict line the script takes and the guide gives, which names no model", () => {
+    const start = /startsWith\(github\.event\.comment\.body, '([^']+)'\)/.exec(
+      code,
+    )?.[1];
+    expect(start).toBe("Review: clean at ");
+    expect(
+      parseVerdict({
+        ...verdict(10, "clean"),
+        body: `${start}${SHA} on ${MAIN}`,
+      })?.kind,
+    ).toBe("clean");
+    const read = (f: string) =>
+      readFileSync(path.join(process.cwd(), f), "utf8");
+    const guide = read("CONTRIBUTING.md");
+    expect(guide).toContain(`\`${start}<full head commit id> on <full main`);
+    for (const text of [wf, guide, read(".github/automerge/automerge.ts")])
+      expect(text).not.toMatch(/\b(fable|opus|sonnet|haiku|gpt)\b/i);
   });
 
   it("puts nothing from the event into a shell line", () => {

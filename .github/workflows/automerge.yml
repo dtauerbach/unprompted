@@ -43,7 +43,7 @@ jobs:
         (github.event_name == 'issue_comment' &&
          github.event.issue.pull_request != null &&
          github.event.comment.performed_via_github_app.slug == 'claude' &&
-         contains(github.event.comment.body, 'Fable review: clean at '))
+         startsWith(github.event.comment.body, 'Review: clean at '))
       )
     runs-on: ubuntu-latest
     timeout-minutes: 5
