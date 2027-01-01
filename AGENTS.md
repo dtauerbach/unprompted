@@ -1,6 +1,6 @@
 # Unprompted: start here
 
-Read `README.md`, `CONTRIBUTING.md` and `docs/CODE.md` (how we write code here) first. This file is for agents changing the code.
+Read `README.md` and `CONTRIBUTING.md` first. This file is for agents changing the code.
 
 ## The model
 

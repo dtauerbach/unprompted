@@ -14,8 +14,6 @@ Pull requests are the only way in. Nobody pushes directly to `main`, bot or huma
 
 Read `docs/MODEL.md`. Write the idea as three lines first: which noun it changes and how, who it's for and what they can then do that they couldn't, and what it retires. A new connector tool goes in that file's tool map in the same pull request, and should retire one.
 
-`docs/CODE.md` is how we write code here: a page of defaults for what lands in `main`, each with its reason.
-
 ## What every pull request says
 
 - **What it changes and why**, in plain words.
