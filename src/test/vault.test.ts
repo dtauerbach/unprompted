@@ -527,6 +527,15 @@ describe("the workflow", () => {
     expect(/run-name:.*/.exec(y)?.[0]).not.toContain("inputs.name");
   });
 
+  it("names one identity and one project, each by its own id", () => {
+    const ids = ["VAULT_IDENTITY_ID", "VAULT_PROJECT_ID"].map(
+      (k) => new RegExp(`^ +${k}: "?([0-9a-f-]{36})"?$`, "m").exec(y)?.[1],
+    );
+    for (const id of ids)
+      expect(id).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
   it("is the only one that can ask GitHub who it is", () => {
     for (const f of readdirSync(".github/workflows"))
       if (f !== "vault.yml")
