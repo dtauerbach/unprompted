@@ -114,8 +114,8 @@ export const POLICY = {
 // a name in front, as verdicts had until January 2027, never reads as clean:
 // it still holds a pull request back, and it can't let one through.
 export const VERDICT_LINE =
-  /^(Review|\w+ review): (clean|findings) at ([0-9a-f]{40}) on ([0-9a-f]{40})$/;
-const ANY_VERDICT = /^\s*>?\s*(?:Review|\w+ review):/m;
+  /^(Review|[^\s>].* review): (clean|findings) at ([0-9a-f]{40}) on ([0-9a-f]{40})$/;
+const ANY_VERDICT = /^\s*>?\s*(?:Review:|\S.* review:\s*(?:clean|findings)\b)/m;
 
 export type App = { slug: string } | null | undefined;
 

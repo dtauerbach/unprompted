@@ -557,14 +557,30 @@ describe("auto-merge: the review", () => {
     const old = decide(facts({ comments: [named("clean")] }));
     expect(old.merge).toBe(false);
     expect(old.reasons).toEqual(["review of the head commit isn't clean"]);
-    for (const line of ["Opus review:", "Some Model review:", "review:"])
+    for (const line of ["Opus review:", "Opus 5.6 review:", "GPT-5 review:"])
       expect(
         parseVerdict({
           ...verdict(10, "clean"),
           body: `${line} clean at ${SHA} on ${MAIN}`,
         })?.kind,
         line,
-      ).not.toBe("clean");
+      ).toBe("findings");
+  });
+
+  it("reads notes that mention a review but give no verdict as notes", () => {
+    const body = (note: string) =>
+      parseVerdict({
+        ...verdict(10, "clean"),
+        body: `Review: clean at ${SHA} on ${MAIN}\n\n${note}\n`,
+      })?.kind;
+    for (const note of ["Security review: nothing new.", "Code review:"])
+      expect(body(note), note).toBe("clean");
+    for (const note of [
+      "Review: read all six files.",
+      "Second review: findings below.",
+      `> Opus 5.6 review: findings at ${SHA} on ${MAIN}`,
+    ])
+      expect(body(note), note).toBe("findings");
   });
 
   it("still holds a pull request back on findings in the old wording", () => {
@@ -572,6 +588,11 @@ describe("auto-merge: the review", () => {
       reasons(
         facts({ comments: [verdict(10, "clean"), named("findings", 11)] }),
       ),
+    ).toContain("review of the head commit isn't clean");
+    const spaced = verdict(11, "findings");
+    spaced.body = spaced.body.replace(/^Review:/, "Opus 5.6 review:");
+    expect(
+      reasons(facts({ comments: [verdict(10, "clean"), spaced] })),
     ).toContain("review of the head commit isn't clean");
     // A clean review in today's wording after it clears it, as ever.
     expect(
